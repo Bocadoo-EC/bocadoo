@@ -403,14 +403,14 @@ class _RestaurantCard extends StatelessWidget {
 
     return Opacity(
       opacity: isClosed ? 0.65 : 1.0,
-      child: Material(
-      color: colors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-        side: BorderSide(color: colors.outlineVariant),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: Card(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
         onTap: canOpenMenu
             ? onOpen
             : (isClosed
