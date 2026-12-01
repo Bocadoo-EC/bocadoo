@@ -739,7 +739,11 @@ class _WalletDeck extends StatelessWidget {
       final passQr = (pass.qrToken != null && pass.qrToken!.isNotEmpty)
           ? pass.qrToken!
           : (AppMode.useMock
-              ? BocadooQrParser.generateQrPayload(pass.id, pass.userId)
+              ? BocadooQrParser.generateQrPayload(
+                  pass.userId,
+                  null,
+                  pass.restaurantId,
+                )
               : '');
       final hasPassQr = passQr.isNotEmpty &&
           pass.remainingLunches > 0 &&
