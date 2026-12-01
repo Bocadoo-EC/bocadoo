@@ -190,8 +190,7 @@ class _FlashOrderSheetState extends ConsumerState<FlashOrderSheet> {
         final takeaway = isFull || _takeaway;
         final window = live ? _window(offer, _now) : null;
         final arrivalOk = _arrival != null && window != null && _inWindow(_arrival!, window);
-        final hasActiveOrder = controller.state.activeOrder != null &&
-            !controller.state.activeOrder!.isDelivered;
+        final hasActiveOrder = controller.state.hasBlockingActiveOrder;
 
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),

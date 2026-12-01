@@ -41,6 +41,9 @@ abstract class ICustomerRepository {
   /// Preorden activa del comensal
   Future<ActiveOrder?> getActiveOrder();
 
+  /// Última preorden expirada del día pendiente de aviso al comensal
+  Future<ActiveOrder?> getLatestExpiredOrderToday();
+
   /// Últimos movimientos del comensal
   Future<List<ActivityItem>> getRecentActivity();
 

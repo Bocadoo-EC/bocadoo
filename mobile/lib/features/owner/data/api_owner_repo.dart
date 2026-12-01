@@ -502,15 +502,50 @@ class ApiOwnerRepository
     final cotizacion = json['cotizacion'] is Map
         ? Map<String, dynamic>.from(json['cotizacion'] as Map)
         : null;
-    final quoteLineas = cotizacion?['lineas'] is List
-        ? cotizacion!['lineas'] as List
-        : const [];
-    final hasPlanLineInQuote = quoteLineas.whereType<Map>().any(
-      (l) => (l['fuente'] ?? '').toString().trim().toUpperCase() == 'PLAN',
+    final parsedCotizacion = _parseOrderQuote(cotizacion);
+    final quoteLineas = parsedCotizacion?.lineas ?? const <OrderQuoteLine>[];
+    final hasPlanLineInQuote = quoteLineas.any(
+      (l) => l.fuente.trim().toUpperCase() == 'PLAN' && l.omitida == null,
     );
-    final quoteBalanceToCollectCents = _asNullableInt(
-      cotizacion?['saldoPorCobrarCentavos'],
-    );
+    final quoteBalanceToCollectCents = parsedCotizacion?.saldoPorCobrarCentavos;
+
+    final cartaFromQuote = quoteLineas
+        .where(
+          (l) =>
+              l.tipo != 'ALMUERZO' && l.tipo != 'OFERTA' && l.omitida == null,
+        )
+        .toList();
+    final rawCartaList = json['cartaItems'] is List
+        ? (json['cartaItems'] as List).whereType<Map>().toList()
+        : const <Map>[];
+    final cartaQuoteLines = cartaFromQuote.isNotEmpty
+        ? cartaFromQuote
+        : rawCartaList.map((c) {
+            final plato = c['plato'] is Map ? c['plato'] as Map : null;
+            final name = (c['nombre'] ?? plato?['nombre'] ?? '').toString();
+            final qty = _asInt(c['cantidad'], 1);
+            final unitCents = _asInt(
+              c['precioCentavos'] ?? c['precioUnitarioCentavos'],
+            );
+            final subtotal = c['subtotalCentavos'] != null
+                ? _asInt(c['subtotalCentavos'])
+                : unitCents * qty;
+            return OrderQuoteLine(
+              ref: 'carta-${c['platoId'] ?? c['id'] ?? name}',
+              tipo: (c['categoria'] ?? c['tipo'] ?? 'A_LA_CARTA')
+                  .toString()
+                  .toUpperCase(),
+              nombre: name,
+              platoId: (c['platoId'] ?? plato?['id'])?.toString(),
+              cantidad: qty,
+              precioUnitarioCentavos: unitCents,
+              subtotalCentavos: subtotal,
+              recargoCentavos: 0,
+              fuente: 'CAJA',
+              cubiertoPorPlanCentavos: 0,
+              porCobrarCentavos: subtotal,
+            );
+          }).toList();
 
     final cliente = json['cliente'] is Map ? json['cliente'] as Map : null;
     final comensal = json['comensal'] is Map ? json['comensal'] as Map : null;
@@ -519,12 +554,14 @@ class ApiOwnerRepository
         .toString();
 
     final estado = (json['estado'] ?? 'EN_CAMINO').toString().toUpperCase();
-    // Fuente de verdad en vivo: `cotizacion.lineas` (`fuente == 'PLAN'`) y
-    // `cotizacion.saldoPorCobrarCentavos`; `almuerzo.cubiertoPorPlan` / `totalCentavos`
-    // son fotos congeladas del momento de pedir.
-    final paidByPlan = cotizacion != null
-        ? hasPlanLineInQuote
-        : almuerzo?['cubiertoPorPlan'] == true;
+    final cashItems = _cartaItemLabels(json['cartaItems']);
+    final hasAlmuerzo = almuerzo != null;
+    final esSoloCarta =
+        !hasAlmuerzo && (cartaQuoteLines.isNotEmpty || cashItems.isNotEmpty);
+
+    // Fuente única de verdad en vivo: `cotizacion` (nunca `almuerzo.cubiertoPorPlan`
+    // ni `totalCentavos` congelados). Los pedidos solo carta nunca usan plan.
+    final paidByPlan = !esSoloCarta && hasPlanLineInQuote;
     final takeaway = json['paraLlevar'] == true;
     final number = _asInt(json['numero']).toString();
     final id = (json['id'] ?? '').toString();
@@ -537,11 +574,13 @@ class ApiOwnerRepository
             .toString();
 
     final baseCents = _asInt(almuerzo?['precioCentavos']);
-    final recargoCents = takeaway
-        ? (_asInt(json['recargoLlevarCentavos']) > 0
-              ? _asInt(json['recargoLlevarCentavos'])
-              : 25)
-        : 0;
+    final recargoCents = parsedCotizacion != null
+        ? parsedCotizacion.recargoCentavos
+        : (takeaway
+              ? (_asInt(json['recargoLlevarCentavos']) > 0
+                    ? _asInt(json['recargoLlevarCentavos'])
+                    : 25)
+              : 0);
     final rawTotalCents = _asInt(json['totalCentavos']);
     final fallbackTotalCents = paidByPlan
         ? 0
@@ -552,28 +591,25 @@ class ApiOwnerRepository
                     : (baseCents > 0 ? baseCents + recargoCents : 0)));
     final resolvedTotalCents = quoteBalanceToCollectCents ?? fallbackTotalCents;
     final quotePlanLinesCount = quoteLineas
-        .whereType<Map>()
-        .where(
-          (l) => (l['fuente'] ?? '').toString().trim().toUpperCase() == 'PLAN',
-        )
+        .where((l) => l.fuente.trim().toUpperCase() == 'PLAN' && l.omitida == null)
         .length;
-    final rawCredits = _asInt(json['planCreditsUsed']);
-    final planCreditsUsed = rawCredits > 0
-        ? rawCredits
-        : (hasPlanLineInQuote ? quotePlanLinesCount : 0);
-    final rawCashToCollect =
-        quoteBalanceToCollectCents ??
-        json['cashToCollectCents'] ??
-        json['saldoPorCobrarCentavos'] ??
-        json['porCobrarCentavos'];
-    final cashToCollectCents = rawCashToCollect != null
-        ? _asInt(rawCashToCollect)
-        : (paidByPlan ? resolvedTotalCents : 0);
-    final cashItems = _cartaItemLabels(json['cartaItems']);
-    final amount = Money.fromCents(
-      paidByPlan ? cashToCollectCents : resolvedTotalCents,
-    );
+    final planCreditsUsed = esSoloCarta
+        ? 0
+        : (parsedCotizacion?.planCreditsUsed ??
+              (hasPlanLineInQuote ? quotePlanLinesCount : 0));
+    final cashToCollectCents = quoteBalanceToCollectCents ??
+        (json['cashToCollectCents'] != null ||
+                json['saldoPorCobrarCentavos'] != null ||
+                json['porCobrarCentavos'] != null
+            ? _asInt(
+                json['cashToCollectCents'] ??
+                    json['saldoPorCobrarCentavos'] ??
+                    json['porCobrarCentavos'],
+              )
+            : (paidByPlan ? 0 : resolvedTotalCents));
+    final amount = Money.fromCents(resolvedTotalCents);
     final validated = estado == 'CANJEADA';
+    final venceEn = _tryParseDateTime(json['venceEn']);
 
     if (id.isNotEmpty && number.isNotEmpty) {
       BocadooQrParser.generateOrderCode(
@@ -640,6 +676,57 @@ class ApiOwnerRepository
       offers: offers,
       hasPlanLineInQuote: hasPlanLineInQuote,
       quoteBalanceToCollectCents: quoteBalanceToCollectCents,
+      hasAlmuerzo: hasAlmuerzo,
+      venceEn: venceEn,
+      cotizacion: parsedCotizacion,
+      cartaItems: cartaQuoteLines,
+    );
+  }
+
+  OrderQuote? _parseOrderQuote(Map<String, dynamic>? map) {
+    if (map == null) return null;
+    final rawLines = map['lineas'] is List ? map['lineas'] as List : const [];
+    final lines = <OrderQuoteLine>[];
+    for (final l in rawLines.whereType<Map>()) {
+      lines.add(
+        OrderQuoteLine(
+          ref: (l['ref'] ?? '').toString(),
+          tipo: (l['tipo'] ?? '').toString().toUpperCase(),
+          nombre: (l['nombre'] ?? '').toString(),
+          platoId: l['platoId']?.toString(),
+          cantidad: _asInt(l['cantidad'], 1),
+          precioUnitarioCentavos: _asInt(l['precioUnitarioCentavos']),
+          subtotalCentavos: _asInt(l['subtotalCentavos']),
+          recargoCentavos: _asInt(l['recargoCentavos']),
+          fuente: (l['fuente'] ?? 'CAJA').toString().toUpperCase(),
+          cubiertoPorPlanCentavos: _asInt(l['cubiertoPorPlanCentavos']),
+          porCobrarCentavos: _asInt(l['porCobrarCentavos']),
+          omitida: (l['omitida'] == null ||
+                  l['omitida'] == false ||
+                  l['omitida'].toString().trim().isEmpty)
+              ? null
+              : l['omitida'].toString(),
+        ),
+      );
+    }
+    final rawAvisos = map['avisos'] is List ? map['avisos'] as List : const [];
+    final avisos = <({String codigo, String? lineaRef})>[];
+    for (final a in rawAvisos.whereType<Map>()) {
+      avisos.add((
+        codigo: (a['codigo'] ?? '').toString(),
+        lineaRef: a['lineaRef']?.toString(),
+      ));
+    }
+    return OrderQuote(
+      estimada: map['estimada'] != false,
+      subtotalCentavos: _asInt(map['subtotalCentavos']),
+      recargoCentavos: _asInt(map['recargoCentavos']),
+      totalCentavos: _asInt(map['totalCentavos']),
+      cubiertoPorPlanCentavos: _asInt(map['cubiertoPorPlanCentavos']),
+      saldoPorCobrarCentavos: _asInt(map['saldoPorCobrarCentavos']),
+      lineas: lines,
+      avisos: avisos,
+      monedaCodigo: (map['monedaCodigo'] ?? 'USD').toString(),
     );
   }
 
@@ -1349,11 +1436,9 @@ class ApiOwnerRepository
       final hasPlanLine = quoteLineas.whereType<Map>().any(
         (l) => (l['fuente'] ?? '').toString().trim().toUpperCase() == 'PLAN',
       );
-      final paidByPlan = cotizacion != null
-          ? hasPlanLine
-          : almuerzo?['cubiertoPorPlan'] == true;
+      final paidByPlan = cotizacion != null && hasPlanLine;
       final quoteBalance = _asNullableInt(cotizacion?['saldoPorCobrarCentavos']);
-      final effectiveCents = quoteBalance ?? (paidByPlan ? 0 : totalCents);
+      final effectiveCents = quoteBalance ?? totalCents;
       final isPrepaid = paidByPlan && effectiveCents == 0;
       final dishLabel = _extractPlatosLabel(
         almuerzo,
@@ -3340,6 +3425,7 @@ class ApiOwnerRepository
       final estado = (raw['estado'] ?? '').toString().toUpperCase();
       if (!ResolvedOrdersStore.isOpenOrderStatus(estado)) continue;
       final mapped = _mapOrder(Map<String, dynamic>.from(raw));
+      if (mapped.estaExpiradoLocalmente) continue;
       if (!_isTodayEcuador(mapped.createdAt)) continue;
       if (_pendingDeliverOrders.contains(mapped.number)) continue;
       if (ResolvedOrdersStore.instance.isMarkedResolved(
@@ -3368,6 +3454,7 @@ class ApiOwnerRepository
       final estado = (raw['estado'] ?? '').toString().toUpperCase();
       if (!ResolvedOrdersStore.isOpenOrderStatus(estado)) continue;
       final mapped = _mapOrder(Map<String, dynamic>.from(raw));
+      if (mapped.estaExpiradoLocalmente) continue;
       if (!_isTodayEcuador(mapped.createdAt)) continue;
       if (_pendingDeliverOrders.contains(mapped.number)) continue;
       if (ResolvedOrdersStore.instance.isMarkedResolved(
@@ -3512,6 +3599,15 @@ class ApiOwnerRepository
       );
     }
 
+    if (order.estaExpiradoLocalmente ||
+        order.estado.trim().toUpperCase() != 'EN_CAMINO') {
+      return (
+        isValid: false,
+        order: null,
+        errorMessage: 'Este pedido expiró o ya no está en camino.',
+      );
+    }
+
     final ordKey = 'ORD:${order.number}';
     if (_redeemedCodes.contains(ordKey) ||
         _inFlightOrders.contains(order.number)) {
@@ -3627,6 +3723,20 @@ class ApiOwnerRepository
       );
     }
 
+    if (order.estaExpiradoLocalmente ||
+        order.estado.trim().toUpperCase() != 'EN_CAMINO') {
+      return ScanResult(
+        isValid: false,
+        outcome: 'ROJO',
+        title: 'Orden expirada',
+        supportingLine: order.venceEn != null
+            ? 'Este pedido expiró a las ${EcuadorTime.formatHhmm(order.venceEn!)}.'
+            : 'Este pedido expiró y ya no puede canjearse.',
+        studentName: order.dinerName,
+        actionRequired: 'NINGUNA',
+      );
+    }
+
     final ordKey = 'ORD:${order.number}';
     if (_redeemedCodes.contains(ordKey) ||
         _inFlightOrders.contains(order.number)) {
@@ -3645,7 +3755,7 @@ class ApiOwnerRepository
     _lastSaldoCambioConflict = null;
     _lastOrderResolvedAlreadyCovered = false;
     try {
-      if (order.paidByPlan && !order.validated) {
+      if (!order.esSoloCarta && order.paidByPlan && !order.validated) {
         final okVal = await validateOrder(
           activeRestaurantId,
           order.number,
@@ -3865,6 +3975,29 @@ class ApiOwnerRepository
         outcome: 'ROJO',
         title: 'Es de otro local',
         supportingLine: 'Este código pertenece a otro restaurante',
+        actionRequired: 'NINGUNA',
+      );
+    }
+
+    if (order.esSoloCarta) {
+      return confirmAndRedeemOrder(
+        orderIdOrCode,
+        activeRestaurantId,
+        paymentMethod: paymentMethod,
+        referenciaExterna: referenciaExterna,
+      );
+    }
+
+    if (order.estaExpiradoLocalmente ||
+        order.estado.trim().toUpperCase() != 'EN_CAMINO') {
+      return ScanResult(
+        isValid: false,
+        outcome: 'ROJO',
+        title: 'Orden expirada',
+        supportingLine: order.venceEn != null
+            ? 'Este pedido expiró a las ${EcuadorTime.formatHhmm(order.venceEn!)}.'
+            : 'Este pedido expiró y ya no puede canjearse.',
+        studentName: order.dinerName,
         actionRequired: 'NINGUNA',
       );
     }

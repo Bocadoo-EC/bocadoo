@@ -27,11 +27,11 @@ class ApiCustomerRepository implements ICustomerRepository {
     LocalCustomerCache? passCache,
     LocalProfileStore? profileStore,
     DeferredCommit? deferredCommit,
-  })  : _api = apiClient,
-        _passCache = passCache ?? LocalCustomerCache(),
-        _profileStore = profileStore ?? LocalProfileStore(),
-        _deferredCommit = deferredCommit ??
-            DeferredCommit(delay: const Duration(seconds: 11));
+  }) : _api = apiClient,
+       _passCache = passCache ?? LocalCustomerCache(),
+       _profileStore = profileStore ?? LocalProfileStore(),
+       _deferredCommit =
+           deferredCommit ?? DeferredCommit(delay: const Duration(seconds: 11));
 
   final ApiClient _api;
   final SessionNotifier? _session;
@@ -65,6 +65,7 @@ class ApiCustomerRepository implements ICustomerRepository {
         ec.month == today.month &&
         ec.day == today.day;
   }
+
   final Map<String, ({int partySize, bool takeaway})> _tablePrefsById = {};
   final Map<String, int> _tableTotalCentsById = {};
   final Set<String> _flashOrderNumbers = {};
@@ -105,8 +106,8 @@ class ApiCustomerRepository implements ICustomerRepository {
     final locales = _asListOfMaps(data['locales']);
 
     final uid = (usuario['id'] ?? _session?.userId ?? userId ?? '').toString();
-    final studentName =
-        (usuario['nombre'] ?? _session?.userName ?? 'Comensal').toString();
+    final studentName = (usuario['nombre'] ?? _session?.userName ?? 'Comensal')
+        .toString();
 
     final passes = <CustomerPass>[];
     for (final local in locales) {
@@ -134,9 +135,18 @@ class ApiCustomerRepository implements ICustomerRepository {
       final planes = _asListOfMaps(local['planes']);
       if (planes.isEmpty) continue;
 
+      final localQr =
+          (local['codigoQr'] ?? local['qr'] ?? data['codigoQr'] ?? data['qr'])
+              ?.toString()
+              .trim();
+      final resolvedQrToken = (localQr != null && localQr.isNotEmpty)
+          ? localQr
+          : null;
+
       final localRemaining = _asInt(local['almuerzosDisponibles']);
-      final hasPerPlanRemaining =
-          planes.any((p) => p['almuerzosRestantes'] != null);
+      final hasPerPlanRemaining = planes.any(
+        (p) => p['almuerzosRestantes'] != null,
+      );
 
       if (hasPerPlanRemaining) {
         for (final plan in planes) {
@@ -150,7 +160,7 @@ class ApiCustomerRepository implements ICustomerRepository {
           final daysLeft = _asInt(plan['diasParaVencer']);
           final expiresAt =
               _parseEndOfDayEcuador(plan['venceEl']?.toString()) ??
-                  DateTime.now().add(Duration(days: daysLeft ?? 0));
+              DateTime.now().add(Duration(days: daysLeft ?? 0));
 
           final status = _computePassStatus(
             remaining: remaining,
@@ -158,19 +168,22 @@ class ApiCustomerRepository implements ICustomerRepository {
             expiresAt: expiresAt,
           );
 
-          passes.add(CustomerPass(
-            id: passId,
-            userId: uid,
-            studentName: studentName,
-            planName: (plan['nombre'] ?? 'Plan de almuerzos').toString(),
-            totalLunches: safeTotal > 0 ? safeTotal : remaining,
-            remainingLunches: remaining,
-            expiresAt: expiresAt,
-            status: status,
-            restaurantId: restId,
-            restaurantName: restName,
-            avatarUrl: rest['logoUrl']?.toString(),
-          ));
+          passes.add(
+            CustomerPass(
+              id: passId,
+              userId: uid,
+              studentName: studentName,
+              planName: (plan['nombre'] ?? 'Plan de almuerzos').toString(),
+              totalLunches: safeTotal > 0 ? safeTotal : remaining,
+              remainingLunches: remaining,
+              expiresAt: expiresAt,
+              status: status,
+              restaurantId: restId,
+              restaurantName: restName,
+              avatarUrl: rest['logoUrl']?.toString(),
+              qrToken: resolvedQrToken,
+            ),
+          );
         }
       } else {
         final first = planes.first;
@@ -187,7 +200,7 @@ class ApiCustomerRepository implements ICustomerRepository {
         final daysLeft = _asInt(first['diasParaVencer']);
         final expiresAt =
             _parseEndOfDayEcuador(first['venceEl']?.toString()) ??
-                DateTime.now().add(Duration(days: daysLeft ?? 0));
+            DateTime.now().add(Duration(days: daysLeft ?? 0));
 
         final status = _computePassStatus(
           remaining: remaining,
@@ -195,19 +208,22 @@ class ApiCustomerRepository implements ICustomerRepository {
           expiresAt: expiresAt,
         );
 
-        passes.add(CustomerPass(
-          id: passId,
-          userId: uid,
-          studentName: studentName,
-          planName: (first['nombre'] ?? 'Plan de almuerzos').toString(),
-          totalLunches: safeTotal > 0 ? safeTotal : remaining,
-          remainingLunches: remaining,
-          expiresAt: expiresAt,
-          status: status,
-          restaurantId: restId,
-          restaurantName: restName,
-          avatarUrl: rest['logoUrl']?.toString(),
-        ));
+        passes.add(
+          CustomerPass(
+            id: passId,
+            userId: uid,
+            studentName: studentName,
+            planName: (first['nombre'] ?? 'Plan de almuerzos').toString(),
+            totalLunches: safeTotal > 0 ? safeTotal : remaining,
+            remainingLunches: remaining,
+            expiresAt: expiresAt,
+            status: status,
+            restaurantId: restId,
+            restaurantName: restName,
+            avatarUrl: rest['logoUrl']?.toString(),
+            qrToken: resolvedQrToken,
+          ),
+        );
       }
     }
 
@@ -283,7 +299,8 @@ class ApiCustomerRepository implements ICustomerRepository {
   @override
   Future<StampCard?> getStampCard(String restaurantId) async {
     final now = DateTime.now();
-    final cacheValid = _sellosCache != null &&
+    final cacheValid =
+        _sellosCache != null &&
         _sellosCacheAt != null &&
         now.difference(_sellosCacheAt!) < const Duration(seconds: 3);
 
@@ -343,8 +360,9 @@ class ApiCustomerRepository implements ICustomerRepository {
       final isFromPreviousDay =
           (hora != null && !_isTodayEcuador(hora)) ||
           (creado != null && !_isTodayEcuador(creado));
-      final menuAvail =
-          restId.isNotEmpty ? cachedTodayMenuAvailability(restId) : null;
+      final menuAvail = restId.isNotEmpty
+          ? cachedTodayMenuAvailability(restId)
+          : null;
       final isMenuUnpublishedToday =
           menuAvail == MenuAvailabilityState.sinPublicar;
 
@@ -410,9 +428,9 @@ class ApiCustomerRepository implements ICustomerRepository {
           .toString()
           .trim()
           .toLowerCase();
-      final dt = DateTime.tryParse(
-            (c['fecha'] ?? c['creadoEn'] ?? '').toString(),
-          )?.toUtc() ??
+      final dt =
+          DateTime.tryParse((c['fecha'] ?? c['creadoEn'] ?? '').toString())
+              ?.toUtc() ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
       if (restKey.isNotEmpty) {
         consumoAnchors.add((restKey: restKey, at: dt));
@@ -422,7 +440,8 @@ class ApiCustomerRepository implements ICustomerRepository {
 
     for (final p in pedidosRaw) {
       final estado = (p['estado'] ?? '').toString().toUpperCase();
-      final isCompleted = estado == 'CANJEADA' ||
+      final isCompleted =
+          estado == 'CANJEADA' ||
           estado == 'SERVIDA' ||
           estado == 'ENTREGADA' ||
           estado == 'FINALIZADA';
@@ -433,24 +452,18 @@ class ApiCustomerRepository implements ICustomerRepository {
       final restName = (rest['nombre'] ?? '').toString().trim();
       final restKey = restId.isNotEmpty ? restId : restName.toLowerCase();
       final cotizacion = _parseCotizacion(p['cotizacion']);
-      final almuerzo = p['almuerzo'] is Map ? _asMap(p['almuerzo']) : null;
-      final planCreditsUsed = cotizacion != null
-          ? cotizacion.planCreditsUsed
-          : (almuerzo?['cubiertoPorPlan'] == true ? 1 : 0);
-      final paidCents = cotizacion != null
-          ? cotizacion.saldoPorCobrarCentavos
-          : (_asInt(p['totalCentavos']) ?? 0);
+      final planCreditsUsed = cotizacion?.planCreditsUsed ?? 0;
+      final paidCents = cotizacion?.saldoPorCobrarCentavos ?? 0;
 
-      final rawTs = (p['canjeadoEn'] ??
-              p['servidoEn'] ??
-              p['creadoEn'] ??
-              '')
+      final rawTs = (p['canjeadoEn'] ?? p['servidoEn'] ?? p['creadoEn'] ?? '')
           .toString();
-      final dt = DateTime.tryParse(rawTs)?.toUtc() ??
+      final dt =
+          DateTime.tryParse(rawTs)?.toUtc() ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
       // Si el pedido fue 100% cubierto por plan y ya vino su consumo en /mis/consumos, no duplicar.
-      final hasMatchingConsumo = planCreditsUsed > 0 &&
+      final hasMatchingConsumo =
+          planCreditsUsed > 0 &&
           paidCents <= 0 &&
           consumoAnchors.any(
             (a) =>
@@ -479,9 +492,7 @@ class ApiCustomerRepository implements ICustomerRepository {
       ),
     );
     final items = _asListOfMaps(data['items']);
-    return [
-      for (final item in items) _mapConsumoToRecord(item, passId),
-    ];
+    return [for (final item in items) _mapConsumoToRecord(item, passId)];
   }
 
   // ---------------------------------------------------------------------------
@@ -569,10 +580,7 @@ class ApiCustomerRepository implements ICustomerRepository {
     try {
       final results = await Future.wait([
         guard(
-          () => _api.getMap(
-            '${ApiConfig.v1}/restaurantes/$slug',
-            auth: false,
-          ),
+          () => _api.getMap('${ApiConfig.v1}/restaurantes/$slug', auth: false),
         ),
         _fetchOffersSafe(slug),
       ]);
@@ -605,7 +613,8 @@ class ApiCustomerRepository implements ICustomerRepository {
     return detail?.todayMenu ?? const [];
   }
 
-  static int _cartaCategoryRank(String categoria) => switch (categoria.toUpperCase()) {
+  static int _cartaCategoryRank(String categoria) =>
+      switch (categoria.toUpperCase()) {
         'A_LA_CARTA' => 0,
         'BEBIDA' => 1,
         'EXTRA' => 2,
@@ -652,8 +661,9 @@ class ApiCustomerRepository implements ICustomerRepository {
         final name = (item['nombre'] ?? '').toString().trim();
         if (name.isEmpty) continue;
         final seccion = (item['seccion'] ?? '').toString().toUpperCase();
-        var categoria =
-            (item['categoria'] ?? 'A_LA_CARTA').toString().toUpperCase();
+        var categoria = (item['categoria'] ?? 'A_LA_CARTA')
+            .toString()
+            .toUpperCase();
         if (categoria == 'ALMUERZO' || categoria == 'EXTRA') {
           if (seccion == 'POSTRE') {
             categoria = 'POSTRE';
@@ -675,8 +685,8 @@ class ApiCustomerRepository implements ICustomerRepository {
         );
       }
       parsed.sort((a, b) {
-        final rankCmp =
-            _cartaCategoryRank(a.category).compareTo(_cartaCategoryRank(b.category));
+        final rankCmp = _cartaCategoryRank(a.category)
+            .compareTo(_cartaCategoryRank(b.category));
         if (rankCmp != 0) return rankCmp;
         final ordCmp = a.order.compareTo(b.order);
         if (ordCmp != 0) return ordCmp;
@@ -769,10 +779,8 @@ class ApiCustomerRepository implements ICustomerRepository {
   @override
   Future<ActiveOrder?> getActiveOrder() async {
     final data = await guard(
-      () => _api.getMap(
-        '${ApiConfig.v1}/mis/pedidos',
-        query: const {'limit': 5},
-      ),
+      () =>
+          _api.getMap('${ApiConfig.v1}/mis/pedidos', query: const {'limit': 5}),
     );
     final items = _asListOfMaps(data['items']);
     if (items.isEmpty) return null;
@@ -816,12 +824,68 @@ class ApiCustomerRepository implements ICustomerRepository {
         continue;
       }
 
-      final seenById = id.isNotEmpty && prefs.getBool('pedido_visto_$id') == true;
+      final seenById =
+          id.isNotEmpty && prefs.getBool('pedido_visto_$id') == true;
       final seenByNumber =
           numero.isNotEmpty && prefs.getBool('pedido_visto_$numero') == true;
       if (seenById || seenByNumber) continue;
 
-      return _mapPedidoToActiveOrder(item);
+      final mapped = _mapPedidoToActiveOrder(item);
+      if (mapped.estaExpiradoLocalmente) continue;
+      return mapped;
+    }
+    return null;
+  }
+
+  @override
+  Future<ActiveOrder?> getLatestExpiredOrderToday() async {
+    final data = await guard(
+      () =>
+          _api.getMap('${ApiConfig.v1}/mis/pedidos', query: const {'limit': 5}),
+    );
+    final items = _asListOfMaps(data['items']);
+    if (items.isEmpty) return null;
+
+    final prefs = await SharedPreferences.getInstance();
+    for (final item in items) {
+      final estado = (item['estado'] ?? '').toString().toUpperCase();
+      if (estado == 'CANCELADA' ||
+          estado == 'RECHAZADA' ||
+          estado == 'FINALIZADA' ||
+          estado == 'ENTREGADA' ||
+          estado == 'ENTREGADO' ||
+          estado == 'SERVIDA' ||
+          estado == 'SERVIDO' ||
+          estado == 'CANJEADA' ||
+          estado == 'CANJEADO' ||
+          estado == 'COMPLETADA' ||
+          estado == 'COMPLETADO') {
+        continue;
+      }
+
+      final id = (item['id'] ?? '').toString();
+      final numero = (item['numero'] ?? '').toString();
+      final creado = DateTime.tryParse((item['creadoEn'] ?? '').toString());
+      final hora = DateTime.tryParse(
+        (item['horaLlegada'] ?? item['horaEstimada'] ?? '').toString(),
+      );
+      if ((creado != null && !_isTodayEcuador(creado)) ||
+          (hora != null && !_isTodayEcuador(hora))) {
+        continue;
+      }
+
+      final seenById =
+          id.isNotEmpty && prefs.getBool('pedido_visto_$id') == true;
+      final seenByNumber =
+          numero.isNotEmpty && prefs.getBool('pedido_visto_$numero') == true;
+      if (seenById || seenByNumber) continue;
+
+      final mapped = _mapPedidoToActiveOrder(item);
+      if (mapped.estaExpiradoLocalmente) {
+        return mapped;
+      }
+      // Hay una orden vigente más reciente del día: no mostrar expirada vieja.
+      return null;
     }
     return null;
   }
@@ -867,10 +931,7 @@ class ApiCustomerRepository implements ICustomerRepository {
     for (final c in cartaItems) {
       if (payload.length >= maxAllowed) break;
       if (c.platoId.isEmpty || c.quantity <= 0) continue;
-      payload.add({
-        'platoId': c.platoId,
-        'cantidad': c.quantity.clamp(1, 10),
-      });
+      payload.add({'platoId': c.platoId, 'cantidad': c.quantity.clamp(1, 10)});
     }
     return payload;
   }
@@ -895,7 +956,8 @@ class ApiCustomerRepository implements ICustomerRepository {
           fuente: (m['fuente'] ?? 'CAJA').toString().toUpperCase(),
           cubiertoPorPlanCentavos: _asInt(m['cubiertoPorPlanCentavos']) ?? 0,
           porCobrarCentavos: _asInt(m['porCobrarCentavos']) ?? 0,
-          omitida: (m['omitida'] == null ||
+          omitida:
+              (m['omitida'] == null ||
                   m['omitida'] == false ||
                   m['omitida'].toString().trim().isEmpty)
               ? null
@@ -950,7 +1012,7 @@ class ApiCustomerRepository implements ICustomerRepository {
     final body = <String, dynamic>{
       'restaurante': restaurantId,
       'paraLlevar': takeaway,
-      if (platos.isNotEmpty) 'almuerzo': {'platos': platos},
+      'almuerzo': platos.isNotEmpty ? {'platos': platos} : null,
       if (extras.isNotEmpty) 'extras': extras,
       if (cartaPayload.isNotEmpty) 'cartaItems': cartaPayload,
     };
@@ -1003,15 +1065,17 @@ class ApiCustomerRepository implements ICustomerRepository {
       'restaurante': restaurantId,
       'paraLlevar': takeaway,
       'horaLlegada': ?_arrivalIso(estimatedArrival),
-      if (platos.isNotEmpty) 'almuerzo': {'platos': platos},
+      'almuerzo': platos.isNotEmpty ? {'platos': platos} : null,
       if (extras.isNotEmpty) 'extras': extras,
       if (cartaPayload.isNotEmpty) 'cartaItems': cartaPayload,
     };
 
-    final extrasKey =
-        extras.map((e) => '${e['plato']}x${e['cantidad']}').join(',');
-    final cartaKey =
-        cartaPayload.map((e) => '${e['platoId']}x${e['cantidad']}').join(',');
+    final extrasKey = extras
+        .map((e) => '${e['plato']}x${e['cantidad']}')
+        .join(',');
+    final cartaKey = cartaPayload
+        .map((e) => '${e['platoId']}x${e['cantidad']}')
+        .join(',');
     final intent =
         'crear-pedido:$restaurantId:${platos.join(",")}:${breakfastId ?? ""}:$takeaway:$extrasKey:$cartaKey';
     final key = _idempotency.keyFor(intent);
@@ -1025,12 +1089,15 @@ class ApiCustomerRepository implements ICustomerRepository {
     );
     _idempotency.done(intent);
     final mapped = _mapPedidoToActiveOrder(res ?? const {});
-    final eta = (estimatedArrival != null &&
+    final eta =
+        (estimatedArrival != null &&
             estimatedArrival.isNotEmpty &&
             estimatedArrival != 'En 15 min')
         ? estimatedArrival
         : (mapped.estimatedArrivalLabel ??
-            _formatEcuadorTime(DateTime.now().toUtc().add(const Duration(minutes: 15))));
+              _formatEcuadorTime(
+                DateTime.now().toUtc().add(const Duration(minutes: 15)),
+              ));
     if (mapped.orderNumber.isNotEmpty) {
       _estimatedArrivalByOrderNumber[mapped.orderNumber] = eta;
     }
@@ -1039,6 +1106,7 @@ class ApiCustomerRepository implements ICustomerRepository {
       restaurantId: mapped.restaurantId ?? restaurantId,
       orderNumber: mapped.orderNumber,
       status: mapped.status,
+      rawEstado: mapped.rawEstado,
       restaurantName: mapped.restaurantName,
       qrPayload: mapped.qrPayload,
       detail: mapped.detail,
@@ -1057,11 +1125,14 @@ class ApiCustomerRepository implements ICustomerRepository {
       balancePaymentChannel: mapped.balancePaymentChannel,
       expiresAt: mapped.expiresAt,
       paidAmount: mapped.paidAmount,
+      hasAlmuerzo: mapped.hasAlmuerzo,
+      cartaItems: mapped.cartaItems,
+      cotizacion: mapped.cotizacion,
     );
     eventsService.track(
       'comensal.preorden_creada',
       restaurantId: restaurantId,
-      props: {'para_llevar': takeaway, 'por_plan': order.hasPlan},
+      props: {'para_llevar': takeaway, 'por_plan': order.usaPlan},
     );
     return order;
   }
@@ -1158,11 +1229,13 @@ class ApiCustomerRepository implements ICustomerRepository {
 
     return CustomerProfile(
       name: me.name.isNotEmpty ? me.name : (_session?.userName ?? 'Comensal'),
-      phone: formattedPhone.isEmpty ? 'Sin teléfono registrado' : formattedPhone,
+      phone: formattedPhone.isEmpty
+          ? 'Sin teléfono registrado'
+          : formattedPhone,
       habitualPlanName:
           (habitualPlanName != null && habitualPlanName.isNotEmpty)
-              ? habitualPlanName
-              : null,
+          ? habitualPlanName
+          : null,
       habitualPlanIncludes: habitualIncludes,
       supportWhatsApp: SupportConfig.whatsApp,
     );
@@ -1190,7 +1263,8 @@ class ApiCustomerRepository implements ICustomerRepository {
       redemptionId: id,
       restaurantId: (rest['id'] ?? '').toString(),
       restaurantName: (rest['nombre'] ?? '').toString(),
-      validatedAt: DateTime.tryParse((consumo['fecha'] ?? '').toString()) ??
+      validatedAt:
+          DateTime.tryParse((consumo['fecha'] ?? '').toString()) ??
           DateTime.now(),
     );
   }
@@ -1216,7 +1290,8 @@ class ApiCustomerRepository implements ICustomerRepository {
           '${ApiConfig.v1}/mis/consumos/$redemptionId/opinion',
           body: {
             'etiquetas': [apiTag],
-            if (note != null && note.trim().isNotEmpty) 'comentario': note.trim(),
+            if (note != null && note.trim().isNotEmpty)
+              'comentario': note.trim(),
           },
           idempotencyKey: key,
         ),
@@ -1361,7 +1436,9 @@ class ApiCustomerRepository implements ICustomerRepository {
       }
       return await _mapMesaResponseToSharedTable(res);
     } on ApiException catch (e) {
-      if (e.status != 404 && e.status != 403 && e.code != 'MESA_NO_ENCONTRADA') {
+      if (e.status != 404 &&
+          e.status != 403 &&
+          e.code != 'MESA_NO_ENCONTRADA') {
         rethrow;
       }
     }
@@ -1407,8 +1484,7 @@ class ApiCustomerRepository implements ICustomerRepository {
     throw ApiException(
       status: 501,
       code: 'MODO_MESA_NO_EDITABLE',
-      overrideMessage:
-          'Cambiar quién paga después de abrir la mesa no está disponible todavía.',
+      overrideMessage: 'Cambiar quién paga después de abrir la mesa no está disponible todavía.',
     );
   }
 
@@ -1471,19 +1547,14 @@ class ApiCustomerRepository implements ICustomerRepository {
     final extrasBody = [
       for (final e in extras)
         if (e.dishId.trim().isNotEmpty && e.quantity > 0)
-          {
-            'platoId': e.dishId.trim(),
-            'cantidad': e.quantity,
-          },
+          {'platoId': e.dishId.trim(), 'cantidad': e.quantity},
     ];
     final res = await guard(
       () => _api.send<Map<String, dynamic>>(
         'PUT',
         '${ApiConfig.v1}/mis/mesas/$tableId/seleccion',
         body: {
-          'almuerzo': {
-            'platos': cleanLunchIds,
-          },
+          'almuerzo': {'platos': cleanLunchIds},
           'extras': extrasBody,
         },
       ),
@@ -1541,27 +1612,31 @@ class ApiCustomerRepository implements ICustomerRepository {
     for (final raw in _asListOfMaps(json['miembros'])) {
       final nombre = (raw['nombre'] ?? '').toString();
       final selection = _parseMemberSelection(raw['seleccion']);
-      members.add(TableMember(
-        id: raw['soyYo'] == true ? 'self' : nombre,
-        name: nombre,
-        isHost: raw['esAnfitrion'] == true,
-        takeaway: raw['paraLlevar'] == true,
-        soup: selection?.soup,
-        main: selection?.main,
-        selection: selection,
-      ));
+      members.add(
+        TableMember(
+          id: raw['soyYo'] == true ? 'self' : nombre,
+          name: nombre,
+          isHost: raw['esAnfitrion'] == true,
+          takeaway: raw['paraLlevar'] == true,
+          soup: selection?.soup,
+          main: selection?.main,
+          selection: selection,
+        ),
+      );
     }
 
     final savedPrefs = _tablePrefsById[id];
-    final inferredParty = _asInt(json['personas']) ??
+    final inferredParty =
+        _asInt(json['personas']) ??
         overridePartySize ??
         savedPrefs?.partySize ??
         members.length;
     final partySize = inferredParty < 2 ? 2 : inferredParty;
-    final takeaway = overrideTakeaway ??
+    final takeaway =
+        overrideTakeaway ??
         (json['paraLlevar'] == true) ||
-        members.any((m) => m.takeaway) ||
-        (savedPrefs?.takeaway ?? false);
+            members.any((m) => m.takeaway) ||
+            (savedPrefs?.takeaway ?? false);
 
     return _buildSharedTable(
       id: id,
@@ -1572,7 +1647,10 @@ class ApiCustomerRepository implements ICustomerRepository {
       time: _formatEcuadorTime(hora),
       mode: modoRaw == 'INVITO_YO' ? TableMode.hostPays : TableMode.eachOwn,
       members: members,
-      onTheWay: estado == 'EN_CAMINO' || estado == 'EN_MESA' || estado == 'EN_PREPARACION',
+      onTheWay:
+          estado == 'EN_CAMINO' ||
+          estado == 'EN_MESA' ||
+          estado == 'EN_PREPARACION',
       status: estado,
       scheduledAt: hora?.toUtc(),
       partySize: partySize,
@@ -1602,7 +1680,9 @@ class ApiCustomerRepository implements ICustomerRepository {
             lunchNames.add(name);
             if (sec == 'SOPA') {
               soup ??= name;
-            } else if (sec == 'FUERTE' || sec == 'SEGUNDO' || sec == 'PLATO_FUERTE') {
+            } else if (sec == 'FUERTE' ||
+                sec == 'SEGUNDO' ||
+                sec == 'PLATO_FUERTE') {
               main ??= name;
             } else {
               if (main != null) {
@@ -1637,9 +1717,15 @@ class ApiCustomerRepository implements ICustomerRepository {
       for (final entry in map['extras'] as List) {
         if (entry is Map) {
           final ex = _asMap(entry);
-          final platoMap = ex['plato'] is Map ? _asMap(ex['plato']) : const <String, dynamic>{};
-          final dishId = (ex['platoId'] ?? platoMap['id'] ?? ex['id'] ?? '').toString().trim();
-          final name = (ex['nombre'] ?? platoMap['nombre'] ?? '').toString().trim();
+          final platoMap = ex['plato'] is Map
+              ? _asMap(ex['plato'])
+              : const <String, dynamic>{};
+          final dishId = (ex['platoId'] ?? platoMap['id'] ?? ex['id'] ?? '')
+              .toString()
+              .trim();
+          final name = (ex['nombre'] ?? platoMap['nombre'] ?? '')
+              .toString()
+              .trim();
           final qty = _asInt(ex['cantidad']) ?? 1;
           if (name.isNotEmpty || dishId.isNotEmpty) {
             extras.add(
@@ -1704,7 +1790,8 @@ class ApiCustomerRepository implements ICustomerRepository {
 
     final savedPrefs = _tablePrefsById[id];
     final partySize = count > 2 ? count : (savedPrefs?.partySize ?? 2);
-    final takeaway = (json['paraLlevar'] == true) || (savedPrefs?.takeaway ?? false);
+    final takeaway =
+        (json['paraLlevar'] == true) || (savedPrefs?.takeaway ?? false);
 
     return _buildSharedTable(
       id: id,
@@ -1715,7 +1802,10 @@ class ApiCustomerRepository implements ICustomerRepository {
       time: _formatEcuadorTime(hora),
       mode: modoRaw == 'INVITO_YO' ? TableMode.hostPays : TableMode.eachOwn,
       members: members,
-      onTheWay: estado == 'EN_CAMINO' || estado == 'EN_MESA' || estado == 'EN_PREPARACION',
+      onTheWay:
+          estado == 'EN_CAMINO' ||
+          estado == 'EN_MESA' ||
+          estado == 'EN_PREPARACION',
       status: estado,
       scheduledAt: hora?.toUtc(),
       partySize: partySize,
@@ -1740,12 +1830,14 @@ class ApiCustomerRepository implements ICustomerRepository {
     required bool takeaway,
     Restaurant? restaurant,
   }) {
-    final soups = restaurant?.todayMenu
+    final soups =
+        restaurant?.todayMenu
             .where((m) => m.category == 'Sopa' && !m.isSoldOut)
             .map((m) => m.name)
             .toList() ??
         const <String>[];
-    final mains = restaurant?.todayMenu
+    final mains =
+        restaurant?.todayMenu
             .where((m) => m.category == 'Plato Fuerte' && !m.isSoldOut)
             .map(
               (m) => TableDish(
@@ -1787,7 +1879,9 @@ class ApiCustomerRepository implements ICustomerRepository {
   ) async {
     final cached = _restaurantCache[restaurantId];
     if (cached != null && cached.todayMenu.isNotEmpty) return cached;
-    final resolvedSlug = slug.isNotEmpty ? slug : (_slugById[restaurantId] ?? '');
+    final resolvedSlug = slug.isNotEmpty
+        ? slug
+        : (_slugById[restaurantId] ?? '');
     if (resolvedSlug.isEmpty) return cached;
     try {
       final results = await Future.wait([
@@ -1808,10 +1902,10 @@ class ApiCustomerRepository implements ICustomerRepository {
   }
 
   String _mapOccupancyLabel(String? occupancy) => switch (occupancy) {
-        'LLENO' => 'Lleno',
-        'MOVIDO' => 'Con gente',
-        _ => 'Tranquilo',
-      };
+    'LLENO' => 'Lleno',
+    'MOVIDO' => 'Con gente',
+    _ => 'Tranquilo',
+  };
 
   // ---------------------------------------------------------------------------
   // Mapeos internos y helpers
@@ -1841,7 +1935,8 @@ class ApiCustomerRepository implements ICustomerRepository {
     final savedLng = await _profileStore.getLng();
     if (LocationService.isValidCoordinate(savedLat, savedLng)) {
       final saved = LatLng(savedLat!, savedLng!);
-      if (LocationService.meters(saved, LocationService.fallbackPuce) <= 1000000) {
+      if (LocationService.meters(saved, LocationService.fallbackPuce) <=
+          1000000) {
         _cachedUserPosition = saved;
         return _cachedUserPosition;
       }
@@ -1852,10 +1947,7 @@ class ApiCustomerRepository implements ICustomerRepository {
     return _cachedUserPosition;
   }
 
-  Restaurant _mapCardToRestaurant(
-    Map<String, dynamic> json,
-    LatLng? userPos,
-  ) {
+  Restaurant _mapCardToRestaurant(Map<String, dynamic> json, LatLng? userPos) {
     final id = (json['id'] ?? '').toString();
     final slug = (json['slug'] ?? '').toString();
     if (id.isNotEmpty && slug.isNotEmpty) {
@@ -1881,12 +1973,12 @@ class ApiCustomerRepository implements ICustomerRepository {
     final zona = _asMap(json['zona']);
     final logoUrl = json['logoUrl']?.toString();
     final desc = (json['descripcionCorta'] ?? '').toString().trim();
-    final ocupacion =
-        json['ocupacion'] is Map ? _asMap(json['ocupacion']) : const <String, dynamic>{};
+    final ocupacion = json['ocupacion'] is Map
+        ? _asMap(json['ocupacion'])
+        : const <String, dynamic>{};
     final nivelRaw = ocupacion['nivel']?.toString().toUpperCase();
     final estadoRaw = (json['estado'] ?? 'ACTIVO').toString().toUpperCase();
-    final isPausedFromServer =
-        estadoRaw == 'PAUSADO' || estadoRaw == 'CERRADO';
+    final isPausedFromServer = estadoRaw == 'PAUSADO' || estadoRaw == 'CERRADO';
     final isOpenFromServer = !isPausedFromServer && nivelRaw != 'CERRADO';
     final openNow = json['abiertoAhora'] is bool
         ? json['abiertoAhora'] as bool
@@ -1895,14 +1987,16 @@ class ApiCustomerRepository implements ICustomerRepository {
     final mappedOccupancy = !isOpenFromServer
         ? 'CERRADO'
         : (ocupacion['lleno'] == true ? 'LLENO' : _mapOccupancy(nivelRaw));
-    final fullRaw = ocupacion['llenoHasta'] ??
+    final fullRaw =
+        ocupacion['llenoHasta'] ??
         ocupacion['hasta'] ??
         json['llenoManualHasta'];
     final fullUntil = fullRaw is String && fullRaw.isNotEmpty
         ? DateTime.tryParse(fullRaw)?.toLocal()
         : null;
-    final singlePrice =
-        Money.fromCents(_asInt(json['precioSueltoCentavos']) ?? 300);
+    final singlePrice = Money.fromCents(
+      _asInt(json['precioSueltoCentavos']) ?? 300,
+    );
     final rawRecargo = _asInt(json['recargoParaLlevarCentavos']);
     final seats = _asInt(json['puestos']) ?? prev?.seats;
 
@@ -1969,18 +2063,24 @@ class ApiCustomerRepository implements ICustomerRepository {
           final tags = _asStringList(plato['etiquetas'])
               .map((t) => t.toLowerCase())
               .toList();
-          final category = _mapMenuCategory(section, tags, plato['precioCentavos']);
+          final category = _mapMenuCategory(
+            section,
+            tags,
+            plato['precioCentavos'],
+          );
           if (category == null) continue;
           final priceCents = _asInt(plato['precioCentavos']);
-          menuItems.add(MenuItem(
-            id: (plato['id'] ?? '').toString(),
-            name: (plato['nombre'] ?? '').toString(),
-            category: category,
-            price: priceCents == null ? null : Money.fromCents(priceCents),
-            isSoldOut: plato['agotado'] == true,
-            imageUrl: plato['fotoUrl']?.toString(),
-            isVeggie: tags.any((t) => t.contains('veg')),
-          ));
+          menuItems.add(
+            MenuItem(
+              id: (plato['id'] ?? '').toString(),
+              name: (plato['nombre'] ?? '').toString(),
+              category: category,
+              price: priceCents == null ? null : Money.fromCents(priceCents),
+              isSoldOut: plato['agotado'] == true,
+              imageUrl: plato['fotoUrl']?.toString(),
+              isVeggie: tags.any((t) => t.contains('veg')),
+            ),
+          );
         }
       }
     }
@@ -2017,23 +2117,25 @@ class ApiCustomerRepository implements ICustomerRepository {
       final discount = _asInt(o['descuentoPorcentaje']) ?? 0;
       final title = (o['titulo'] ?? '').toString();
       final stockLeft = _asInt(o['stockRestante']) ?? 0;
-      offers.add(RestaurantOffer(
-        id: (o['id'] ?? '').toString(),
-        restaurantId: base.id,
-        title: title,
-        badge: discount > 0 ? '-$discount% · $title' : title,
-        price: _asInt(o['precioCentavos']) != null
-            ? Money.fromCents(_asInt(o['precioCentavos'])!)
-            : null,
-        originalPrice: _asInt(o['precioOriginalCentavos']) != null
-            ? Money.fromCents(_asInt(o['precioOriginalCentavos'])!)
-            : null,
-        slotsLeft: stockLeft,
-        availableNow: estado == 'VIGENTE' && stockLeft > 0,
-        appliesToday: estado == 'VIGENTE',
-        reservable: false,
-        endsAt: DateTime.tryParse((o['expiraEn'] ?? '').toString()),
-      ));
+      offers.add(
+        RestaurantOffer(
+          id: (o['id'] ?? '').toString(),
+          restaurantId: base.id,
+          title: title,
+          badge: discount > 0 ? '-$discount% · $title' : title,
+          price: _asInt(o['precioCentavos']) != null
+              ? Money.fromCents(_asInt(o['precioCentavos'])!)
+              : null,
+          originalPrice: _asInt(o['precioOriginalCentavos']) != null
+              ? Money.fromCents(_asInt(o['precioOriginalCentavos'])!)
+              : null,
+          slotsLeft: stockLeft,
+          availableNow: estado == 'VIGENTE' && stockLeft > 0,
+          appliesToday: estado == 'VIGENTE',
+          reservable: false,
+          endsAt: DateTime.tryParse((o['expiraEn'] ?? '').toString()),
+        ),
+      );
     }
 
     final horarios = _asListOfMaps(json['horarios']);
@@ -2044,7 +2146,8 @@ class ApiCustomerRepository implements ICustomerRepository {
     final drinks = menuItems.where((m) => m.category == 'Bebida').toList();
     final desserts = menuItems.where((m) => m.category == 'Postre').toList();
 
-    final featuredMain = mains.where((m) => !m.isSoldOut).firstOrNull ??
+    final featuredMain =
+        mains.where((m) => !m.isSoldOut).firstOrNull ??
         mains.firstOrNull ??
         soups.where((m) => !m.isSoldOut).firstOrNull ??
         soups.firstOrNull;
@@ -2075,10 +2178,12 @@ class ApiCustomerRepository implements ICustomerRepository {
       offers: offers,
       schedule: schedule,
       tags: base.tags,
-      juice: drinks.where((m) => !m.isSoldOut).firstOrNull?.name ??
+      juice:
+          drinks.where((m) => !m.isSoldOut).firstOrNull?.name ??
           drinks.firstOrNull?.name ??
           '',
-      dessert: desserts.where((m) => !m.isSoldOut).firstOrNull?.name ??
+      dessert:
+          desserts.where((m) => !m.isSoldOut).firstOrNull?.name ??
           desserts.firstOrNull?.name ??
           '',
       takeawaySurcharge: base.takeawaySurcharge,
@@ -2091,8 +2196,8 @@ class ApiCustomerRepository implements ICustomerRepository {
     final availability = base.menuSoldOut
         ? MenuAvailabilityState.agotadoTotal
         : ((!published || menuItems.isEmpty)
-            ? MenuAvailabilityState.sinPublicar
-            : detailed.menuAvailabilityState);
+              ? MenuAvailabilityState.sinPublicar
+              : detailed.menuAvailabilityState);
     _todayMenuAvailabilityByRest[base.id] = availability;
     _todayMenuPublishedByRest[base.id] =
         availability == MenuAvailabilityState.disponible;
@@ -2111,9 +2216,7 @@ class ApiCustomerRepository implements ICustomerRepository {
     final restId = (rest['id'] ?? '').toString();
     final cachedRest = _restaurantCache[restId];
 
-    final almuerzo = json['almuerzo'] is Map
-        ? _asMap(json['almuerzo'])
-        : null;
+    final almuerzo = json['almuerzo'] is Map ? _asMap(json['almuerzo']) : null;
     final platos = almuerzo != null
         ? _asListOfMaps(almuerzo['platos'])
         : const <Map<String, dynamic>>[];
@@ -2149,33 +2252,78 @@ class ApiCustomerRepository implements ICustomerRepository {
 
     final takeaway = json['paraLlevar'] == true;
     final cotizacion = _parseCotizacion(json['cotizacion']);
-    // Regla oficial de backend: usar cotizacion (lineas[].fuente == 'PLAN' y
-    // saldoPorCobrarCentavos) en lugar de almuerzo.cubiertoPorPlan o totalCentavos.
-    final hasPlanLineInQuote = cotizacion != null &&
+    final cartaFromQuote = cotizacion == null
+        ? const <OrderQuoteLine>[]
+        : cotizacion.lineas
+              .where(
+                (l) =>
+                    l.tipo != 'ALMUERZO' &&
+                    l.tipo != 'OFERTA' &&
+                    l.omitida == null,
+              )
+              .toList();
+    final cartaLines = cartaFromQuote.isNotEmpty
+        ? cartaFromQuote
+        : _asListOfMaps(json['cartaItems']).map((c) {
+            final name = (c['nombre'] ?? c['plato']?['nombre'] ?? '')
+                .toString();
+            final qty = _asInt(c['cantidad']) ?? 1;
+            final unitCents =
+                _asInt(c['precioCentavos'] ?? c['precioUnitarioCentavos']) ?? 0;
+            final subtotal = _asInt(c['subtotalCentavos']) ?? (unitCents * qty);
+            return OrderQuoteLine(
+              ref: 'carta-${c['platoId'] ?? c['id'] ?? name}',
+              tipo: (c['categoria'] ?? c['tipo'] ?? 'A_LA_CARTA')
+                  .toString()
+                  .toUpperCase(),
+              nombre: name,
+              platoId: (c['platoId'] ?? c['plato']?['id'])?.toString(),
+              cantidad: qty,
+              precioUnitarioCentavos: unitCents,
+              subtotalCentavos: subtotal,
+              recargoCentavos: 0,
+              fuente: 'CAJA',
+              cubiertoPorPlanCentavos: 0,
+              porCobrarCentavos: subtotal,
+            );
+          }).toList();
+
+    final hasAlmuerzo = almuerzo != null;
+    final esSoloCarta = !hasAlmuerzo && cartaLines.isNotEmpty;
+
+    // Fuente única de verdad financiera y de plan: `cotizacion` (nunca
+    // `almuerzo.cubiertoPorPlan` ni `totalCentavos` congelados).
+    final hasPlanLineInQuote =
+        cotizacion != null &&
         cotizacion.lineas.any(
-          (l) => l.fuente.trim().toUpperCase() == 'PLAN',
+          (l) => l.fuente.trim().toUpperCase() == 'PLAN' && l.omitida == null,
         );
-    final planCreditsUsed = cotizacion != null
-        ? (cotizacion.planCreditsUsed > 0
-            ? cotizacion.planCreditsUsed
-            : (hasPlanLineInQuote ? 1 : 0))
-        : (almuerzo?['cubiertoPorPlan'] == true ? 1 : 0);
-    final hasPlan = hasPlanLineInQuote || planCreditsUsed > 0;
+    final planCreditsUsed = cotizacion?.planCreditsUsed ?? 0;
+    final hasPlan = !esSoloCarta && (hasPlanLineInQuote || planCreditsUsed > 0);
     final recargoCents = cotizacion != null
         ? cotizacion.recargoCentavos
         : (_asInt(json['recargoLlevarCentavos']) ??
-            Money.toCents(cachedRest?.takeawaySurcharge ?? 0.25));
+              Money.toCents(cachedRest?.takeawaySurcharge ?? 0.25));
     final rawBaseCents = _asInt(almuerzo?['precioCentavos']) ?? 0;
     final baseCents = rawBaseCents > 0
         ? rawBaseCents
         : Money.toCents(cachedRest?.singleLunchPrice ?? 3.00);
-    final resolvedTotalCents = cotizacion != null
-        ? cotizacion.saldoPorCobrarCentavos
-        : (_asInt(json['totalCentavos']) ??
-            (hasPlan ? 0 : baseCents + (takeaway ? recargoCents : 0)));
+    final saldoCentavos =
+        cotizacion?.saldoPorCobrarCentavos ??
+        (_asInt(json['cashToCollectCents']) ?? 0);
 
     final orderNum = numero.isEmpty ? id : numero;
-    final hasOffer = almuerzo?['ofertaId'] != null ||
+    final rawQr = (json['qr'] ?? '').toString().trim();
+    final isPlanQr =
+        rawQr.startsWith('BCD1.') ||
+        rawQr.startsWith('BCD-PLN-') ||
+        rawQr.startsWith('PLN-');
+    final soloCartaQr = 'BCD-ORD-${id.isNotEmpty ? id : orderNum}';
+    final resolvedQr = esSoloCarta
+        ? ((rawQr.isEmpty || isPlanQr) ? soloCartaQr : rawQr)
+        : (rawQr.isNotEmpty ? rawQr : id);
+    final hasOffer =
+        almuerzo?['ofertaId'] != null ||
         (json['ofertas'] is List && (json['ofertas'] as List).isNotEmpty) ||
         (cotizacion?.lineas.any((l) => l.tipo == 'OFERTA') ?? false);
     if (orderNum.isNotEmpty) {
@@ -2188,20 +2336,24 @@ class ApiCustomerRepository implements ICustomerRepository {
     final rawEta = json['horaEstimada'] ?? json['horaLlegada'];
     final etaDt = rawEta != null ? DateTime.tryParse(rawEta.toString()) : null;
     final createdDt = DateTime.tryParse((json['creadoEn'] ?? '').toString());
-    final etaLabel = _estimatedArrivalByOrderNumber[orderNum] ??
+    final etaLabel =
+        _estimatedArrivalByOrderNumber[orderNum] ??
         (etaDt != null
             ? _formatEcuadorTime(etaDt)
             : (createdDt != null
-                ? _formatEcuadorTime(createdDt.toUtc().add(const Duration(minutes: 15)))
-                : null));
+                  ? _formatEcuadorTime(
+                      createdDt.toUtc().add(const Duration(minutes: 15)),
+                    )
+                  : null));
 
     return ActiveOrder(
       id: id.isEmpty ? null : id,
       restaurantId: restId.isEmpty ? null : restId,
       orderNumber: orderNum,
       status: status,
+      rawEstado: estado,
       restaurantName: (rest['nombre'] ?? '').toString(),
-      qrPayload: (json['qr'] ?? id).toString(),
+      qrPayload: resolvedQr,
       detail: parts.join(' · '),
       soup: soup,
       main: main,
@@ -2210,17 +2362,17 @@ class ApiCustomerRepository implements ICustomerRepository {
       singleLunchPrice: Money.fromCents(baseCents),
       basePriceCents: baseCents,
       takeawaySurchargeCents: recargoCents,
-      totalCents: resolvedTotalCents,
+      totalCents: saldoCentavos,
       estimatedArrivalLabel: etaLabel,
       hasPlan: hasPlan,
       planCreditsUsed: planCreditsUsed,
-      cashToCollectCents: cotizacion != null
-          ? cotizacion.saldoPorCobrarCentavos
-          : (_asInt(json['cashToCollectCents']) ?? 0),
+      cashToCollectCents: saldoCentavos,
       balancePaymentChannel: json['balancePaymentChannel']?.toString(),
       expiresAt: DateTime.tryParse((json['venceEn'] ?? '').toString()),
-      paidAmount:
-          status == 'ENTREGADO' ? Money.fromCents(resolvedTotalCents) : null,
+      hasAlmuerzo: hasAlmuerzo,
+      cartaItems: cartaLines,
+      cotizacion: cotizacion,
+      paidAmount: status == 'ENTREGADO' ? Money.fromCents(saldoCentavos) : null,
     );
   }
 
@@ -2260,14 +2412,8 @@ class ApiCustomerRepository implements ICustomerRepository {
     final rest = _asMap(item['restaurante']);
     final takeaway = item['paraLlevar'] == true;
     final cotizacion = _parseCotizacion(item['cotizacion']);
-    final almuerzo =
-        item['almuerzo'] is Map ? _asMap(item['almuerzo']) : null;
-    final planCreditsUsed = cotizacion != null
-        ? cotizacion.planCreditsUsed
-        : (almuerzo?['cubiertoPorPlan'] == true ? 1 : 0);
-    final paidCents = cotizacion != null
-        ? cotizacion.saldoPorCobrarCentavos
-        : (_asInt(item['totalCentavos']) ?? 0);
+    final planCreditsUsed = cotizacion?.planCreditsUsed ?? 0;
+    final paidCents = cotizacion?.saldoPorCobrarCentavos ?? 0;
 
     final when = _formatEcuadorDateShort(
       utcTimestamp,
@@ -2284,9 +2430,7 @@ class ApiCustomerRepository implements ICustomerRepository {
 
     final valueLabel = planCreditsUsed > 0 && paidCents > 0
         ? '-1 plan · ${formatMoneyCents(paidCents)}'
-        : (planCreditsUsed > 0
-            ? '-1 almuerzo'
-            : formatMoneyCents(paidCents));
+        : (planCreditsUsed > 0 ? '-1 almuerzo' : formatMoneyCents(paidCents));
 
     return ActivityItem(
       id: 'ord:$id',
@@ -2313,7 +2457,8 @@ class ApiCustomerRepository implements ICustomerRepository {
       passId: (plan['id'] ?? passId).toString(),
       restaurantName: (rest['nombre'] ?? '').toString(),
       restaurantId: (rest['id'] ?? '').toString(),
-      date: DateTime.tryParse((item['fecha'] ?? '').toString()) ?? DateTime.now(),
+      date:
+          DateTime.tryParse((item['fecha'] ?? '').toString()) ?? DateTime.now(),
       description: '$planName${takeaway ? ' · Para llevar' : ''}',
       lunchesUsed: 1,
       remainingAfter: 0,
@@ -2348,11 +2493,11 @@ class ApiCustomerRepository implements ICustomerRepository {
   }
 
   String _mapOccupancy(String? nivel) => switch (nivel?.toUpperCase()) {
-        'CERRADO' => 'CERRADO',
-        'LLENO' => 'LLENO',
-        'MODERADO' || 'MOVIDO' || 'CONCURRIDO' => 'MOVIDO',
-        _ => 'LIBRE',
-      };
+    'CERRADO' => 'CERRADO',
+    'LLENO' => 'LLENO',
+    'MODERADO' || 'MOVIDO' || 'CONCURRIDO' => 'MOVIDO',
+    _ => 'LIBRE',
+  };
 
   String? _mapMenuCategory(
     String section,
@@ -2375,7 +2520,8 @@ class ApiCustomerRepository implements ICustomerRepository {
   String _formatTodaySchedule(List<Map<String, dynamic>> horarios) {
     if (horarios.isEmpty) return '11:30 - 15:30';
     final todayIso = EcuadorTime.now().weekday;
-    final match = horarios.where((h) => _asInt(h['diaSemana']) == todayIso).firstOrNull ??
+    final match =
+        horarios.where((h) => _asInt(h['diaSemana']) == todayIso).firstOrNull ??
         horarios.first;
     final open = (match['abre'] ?? '11:30').toString();
     final close = (match['cierra'] ?? '15:30').toString();
@@ -2390,14 +2536,26 @@ class ApiCustomerRepository implements ICustomerRepository {
 
   String _formatEcuadorDateShort(DateTime? utc, {String? fallbackDate}) {
     const months = [
-      'ene', 'feb', 'mar', 'abr', 'may', 'jun',
-      'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+      'ene',
+      'feb',
+      'mar',
+      'abr',
+      'may',
+      'jun',
+      'jul',
+      'ago',
+      'sep',
+      'oct',
+      'nov',
+      'dic',
     ];
     if (utc != null) {
       final ec = utc.toUtc().subtract(const Duration(hours: 5));
       final nowEc = EcuadorTime.now();
       final isToday =
-          ec.year == nowEc.year && ec.month == nowEc.month && ec.day == nowEc.day;
+          ec.year == nowEc.year &&
+          ec.month == nowEc.month &&
+          ec.day == nowEc.day;
       final hm =
           '${ec.hour.toString().padLeft(2, '0')}:${ec.minute.toString().padLeft(2, '0')}';
       if (isToday) return 'Hoy, $hm';

@@ -51,5 +51,15 @@ class EcuadorTime {
     );
   }
 
+  /// Convierte un instante cualquiera a hora local de Ecuador (`UTC-5`).
+  static DateTime toEcuador(DateTime dt) =>
+      dt.toUtc().subtract(const Duration(hours: 5));
+
+  /// Formatea un instante en hora local de Ecuador (`UTC-5`) como `'HH:mm'`.
+  static String formatHhmm(DateTime dt) {
+    final ec = toEcuador(dt);
+    return '${_two(ec.hour)}:${_two(ec.minute)}';
+  }
+
   static String _two(int v) => v.toString().padLeft(2, '0');
 }

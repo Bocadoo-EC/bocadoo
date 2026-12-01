@@ -57,6 +57,7 @@ class _PedidosScreenState extends ConsumerState<PedidosScreen> {
     List<OwnerClient> clients,
     OwnerOrder order,
   ) {
+    if (order.esSoloCarta) return null;
     final activeClients = clients.where((c) => c.activeLunches > 0).toList();
     if (activeClients.isEmpty) return null;
     if (!AppMode.useMock) {
@@ -87,16 +88,18 @@ class _PedidosScreenState extends ConsumerState<PedidosScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final order = orders.where((o) => o.number == number).firstOrNull;
-      if (order == null) {
+      if (order == null || order.estaExpiradoLocalmente) {
         showInfoSnackBar(
           ScaffoldMessenger.of(context),
-          'No hay un pedido #$number por entregar.',
+          'No hay un pedido #$number vigente por entregar.',
         );
         return;
       }
       _openPosChargeSheet(
         order,
-        planOverrideClient: _resolveActivePlanClient(clients, order),
+        planOverrideClient: order.esSoloCarta
+            ? null
+            : _resolveActivePlanClient(clients, order),
       );
     });
   }
@@ -111,8 +114,10 @@ class _PedidosScreenState extends ConsumerState<PedidosScreen> {
     if (!mounted || verifiedOrder == null) return;
     final clients =
         ref.read(ownerClientsProvider).value ?? const <OwnerClient>[];
-    final resolvedClient =
-        planOverrideClient ?? _resolveActivePlanClient(clients, verifiedOrder);
+    final resolvedClient = verifiedOrder.esSoloCarta
+        ? null
+        : (planOverrideClient ??
+            _resolveActivePlanClient(clients, verifiedOrder));
     await _openPosChargeSheet(
       verifiedOrder,
       planOverrideClient: resolvedClient,
@@ -124,7 +129,8 @@ class _PedidosScreenState extends ConsumerState<PedidosScreen> {
     OwnerClient? planOverrideClient,
   }) async {
     final overrideLunches =
-        !order.paidByPlan &&
+        !order.esSoloCarta &&
+            !order.paidByPlan &&
             planOverrideClient != null &&
             planOverrideClient.activeLunches > 0
         ? planOverrideClient.activeLunches
@@ -246,6 +252,7 @@ class _PedidosScreenState extends ConsumerState<PedidosScreen> {
     final repo = ref.read(ownerOrdersRepositoryProvider);
     final restaurantId = ref.read(ownerRestaurantIdProvider);
     final usePlanPriority =
+        !order.esSoloCarta &&
         !order.paidByPlan &&
         planOverrideClient != null &&
         planOverrideClient.activeLunches > 0 &&
@@ -296,21 +303,23 @@ class _PedidosScreenState extends ConsumerState<PedidosScreen> {
       return;
     }
 
-    if ((order.paidByPlan && order.cashToCollectCents <= 0) ||
+    if ((!order.esSoloCarta &&
+            order.paidByPlan &&
+            order.montoAPagarCentavos <= 0) ||
         usePlanPriority) {
       showInfoSnackBar(messenger, '${res.title} · ${res.supportingLine}');
       return;
     }
 
     final totalText = OwnerFormat.money(
-      Money.fromCents(order.effectiveBalanceToCollectCents),
+      Money.fromCents(order.montoAPagarCentavos),
     );
     final changeText = changeCents > 0
         ? ' · Cambio ${OwnerFormat.money(Money.fromCents(changeCents))}'
         : '';
     showInfoSnackBar(
       messenger,
-      order.paidByPlan
+      !order.esSoloCarta && order.paidByPlan
           ? 'Plan canjeado y diferencia cobrada ($totalText · ${paymentMethod.label})$changeText'
           : 'Pedido #${order.number} cobrado ($totalText · ${paymentMethod.label})$changeText y entregado',
     );
@@ -333,7 +342,8 @@ class _PedidosScreenState extends ConsumerState<PedidosScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
-    final orders = ref.watch(activeOrdersProvider);
+    ref.watch(cajaLiveSyncProvider);
+    final orders = ref.watch(cajaPedidosProvider);
     final movements = ref.watch(cajaMovementsProvider).items;
     final visibleOrdersAsync = orders.whenData(
       (list) => ResolvedOrdersStore.instance.filterOrdersSync(
@@ -409,12 +419,12 @@ class _PedidosScreenState extends ConsumerState<PedidosScreen> {
                           );
                         }
                         final order = list[i - tables.length];
-                        final matchedClient = _resolveActivePlanClient(
-                          clients,
-                          order,
-                        );
+                        final matchedClient = order.esSoloCarta
+                            ? null
+                            : _resolveActivePlanClient(clients, order);
                         final planLunches =
-                            !order.paidByPlan &&
+                            !order.esSoloCarta &&
+                                !order.paidByPlan &&
                                 matchedClient != null &&
                                 matchedClient.activeLunches > 0
                             ? matchedClient.activeLunches
@@ -626,10 +636,12 @@ class _OrderCard extends StatelessWidget {
     final colors = context.colorScheme;
     final b = context.bocadooColors;
     final arrival = _arrivalLabel(order);
-    final isPlan =
-        order.hasPlanLineInQuote ||
-        order.paidByPlan ||
-        (planOverrideLunches != null && planOverrideLunches! > 0);
+    final isSoloCarta = order.esSoloCarta;
+    final isPlan = !isSoloCarta &&
+        (order.usaPlan ||
+            order.paidByPlan ||
+            (planOverrideLunches != null && planOverrideLunches! > 0));
+    final cashToCollectCents = order.montoAPagarCentavos;
     TextSpan line(String label, String value) => TextSpan(
       children: [
         TextSpan(
@@ -690,7 +702,9 @@ class _OrderCard extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               Text(
-                'Llega $arrival',
+                order.venceEn != null
+                    ? 'Llega $arrival · Vence ${EcuadorTime.formatHhmm(order.venceEn!)}'
+                    : 'Llega $arrival',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
@@ -699,6 +713,17 @@ class _OrderCard extends StatelessWidget {
               ),
             ],
           ),
+          if (isSoloCarta) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OwnerBadge(
+                label: 'SOLO CARTA · NO DESCUENTA PLAN',
+                background: colors.secondaryContainer,
+                foreground: colors.onSecondaryContainer,
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.all(12),
@@ -734,16 +759,23 @@ class _OrderCard extends StatelessWidget {
                   ),
                   const TextSpan(text: '\n'),
                   line('Llegada est.', arrival),
-                  if (!isPlan) ...[
-                    const TextSpan(text: '\n'),
-                    line('Pago', 'Pago por confirmar en caja'),
-                  ] else if (order.paidByPlan &&
-                      order.cashToCollectCents > 0) ...[
+                  if (isSoloCarta) ...[
                     const TextSpan(text: '\n'),
                     line(
-                      'Saldo por cobrar',
+                      'Cobro en caja',
+                      '${OwnerFormat.money(Money.fromCents(cashToCollectCents))} (No descuenta plan)',
+                    ),
+                  ] else if (!isPlan) ...[
+                    const TextSpan(text: '\n'),
+                    line('Pago', 'Pago por confirmar en caja'),
+                  ] else if (cashToCollectCents > 0) ...[
+                    const TextSpan(text: '\n'),
+                    line('Cobertura', '1 Almuerzo (Cubierto por Plan)'),
+                    const TextSpan(text: '\n'),
+                    line(
+                      'Saldo a pagar en caja',
                       OwnerFormat.money(
-                        Money.fromCents(order.cashToCollectCents),
+                        Money.fromCents(cashToCollectCents),
                       ),
                     ),
                   ] else ...[
@@ -776,7 +808,7 @@ class _OrderCard extends StatelessWidget {
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
-                        'Por cobrar · ${OwnerFormat.money(Money.fromCents(order.effectiveBalanceToCollectCents))}',
+                        'Por cobrar · ${OwnerFormat.money(Money.fromCents(cashToCollectCents))}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -902,16 +934,16 @@ class _OrderConfirmChargeSheetState extends State<_OrderConfirmChargeSheet> {
     final colors = context.colorScheme;
     final b = context.bocadooColors;
     final order = widget.order;
+    final isSoloCarta = order.esSoloCarta;
     final hasPlanOverride =
+        !isSoloCarta &&
         !order.paidByPlan &&
-        !order.hasPlanLineInQuote &&
+        !order.usaPlan &&
         widget.planOverrideLunches != null &&
         widget.planOverrideLunches! > 0;
     final isPlan =
-        order.hasPlanLineInQuote || order.paidByPlan || hasPlanOverride;
-    final totalCents = hasPlanOverride
-        ? 0
-        : order.effectiveBalanceToCollectCents;
+        !isSoloCarta && (order.usaPlan || order.paidByPlan || hasPlanOverride);
+    final totalCents = hasPlanOverride ? 0 : order.montoAPagarCentavos;
     final hasCashToCollect = totalCents > 0;
     final arrival = _arrivalLabel(order);
     final dishesParts = [
@@ -1050,7 +1082,28 @@ class _OrderConfirmChargeSheetState extends State<_OrderConfirmChargeSheet> {
                                   ),
                                 ],
                               ),
-                              if (isPlan) ...[
+                              if (isSoloCarta) ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colors.secondaryContainer,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    'Pedido a la Carta · Cobro en caja: $totalFormatted (No descuenta almuerzos del plan)',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: colors.onSecondaryContainer,
+                                    ),
+                                  ),
+                                ),
+                              ] else if (isPlan) ...[
                                 const SizedBox(height: 6),
                                 Wrap(
                                   spacing: 8,
@@ -1142,15 +1195,17 @@ class _OrderConfirmChargeSheetState extends State<_OrderConfirmChargeSheet> {
                                           ? 'Para llevar (+${_fmt(order.takeawaySurchargeCents)})'
                                           : 'En local',
                                     ),
-                                    if (isPlan)
-                                      _OrderDetailLine(
-                                        label: hasCashToCollect
-                                            ? 'Saldo por cobrar'
-                                            : 'Descuento del plan',
-                                        value: hasCashToCollect
-                                            ? totalFormatted
-                                            : '1 almuerzo del plan',
+                                    if (isPlan) ...[
+                                      const _OrderDetailLine(
+                                        label: 'Plan',
+                                        value: '1 Almuerzo (Cubierto por Plan)',
                                       ),
+                                      if (hasCashToCollect)
+                                        _OrderDetailLine(
+                                          label: 'Saldo a pagar en caja',
+                                          value: totalFormatted,
+                                        ),
+                                    ],
                                   ],
                                 ),
                               ),

@@ -10,6 +10,7 @@ import '../../../core/config/app_mode.dart';
 import '../../../core/contracts/models.dart';
 import '../../../core/contracts/qr_parser.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../group_orders/presentation/group_order_models.dart';
 import '../../group_orders/presentation/group_order_simulation_provider.dart';
 import '../domain/feedback_rules.dart';
@@ -168,20 +169,21 @@ class _PaseScreenState extends ConsumerState<PaseScreen>
             if (mounted) _showRedemptionAnimation(title, subtitle);
           });
         }
-        final hasActiveOrder = s.activeOrder != null;
-        final activeOrderRestId = s.activeOrder?.restaurantId;
-        final hasActivePlanForOrder = s.activeOrder != null &&
+        final hasActiveOrder = s.hasBlockingActiveOrder;
+        final activeOrderRestId = hasActiveOrder ? s.activeOrder?.restaurantId : null;
+        final hasActivePlanForOrder = hasActiveOrder &&
             activeOrderRestId != null &&
             (s.passFor(activeOrderRestId)?.remainingLunches ?? 0) > 0 &&
             !(s.passFor(activeOrderRestId)?.isExpired ?? true);
         final isSingleActiveOrder = hasActiveOrder &&
-            !s.activeOrder!.hasPlan &&
-            !hasActivePlanForOrder &&
-            !s.activeOrder!.isDelivered;
+            !s.activeOrder!.esSoloCarta &&
+            !s.activeOrder!.usaPlan &&
+            !hasActivePlanForOrder;
         final activePasses =
             s.passes.where((p) => p.remainingLunches > 0).toList();
         final hasAnyPassOrLive = s.passes.isNotEmpty ||
             hasActiveOrder ||
+            s.expiredOrder != null ||
             s.activeTable != null ||
             s.pendingPlanRequests.isNotEmpty;
         if (!hasAnyPassOrLive &&
@@ -215,6 +217,19 @@ class _PaseScreenState extends ConsumerState<PaseScreen>
                   _ConsumptionConfirmedBanner(
                     message: s.consumptionNotice!,
                     onDismiss: controller.clearConsumptionNotice,
+                  ),
+                ],
+                if (s.expiredOrder != null) ...[
+                  const SizedBox(height: 10),
+                  _ExpiredOrderBanner(
+                    order: s.expiredOrder!,
+                    onNewOrder: () async {
+                      await controller.dismissExpiredOrder();
+                      if (context.mounted) {
+                        context.go('/customer/restaurants');
+                      }
+                    },
+                    onDismiss: controller.dismissExpiredOrder,
                   ),
                 ],
                 const SizedBox(height: 14),
@@ -544,19 +559,17 @@ class _WalletDeck extends StatelessWidget {
             .where((p) => p.remainingLunches > 0 && !p.isExpired)
             .toList();
 
-    // 1. Preorden activa (Individual, con Plan u Oferta Flash).
-    // Regla de prioridad absoluta: si existe un plan activo en el mismo
-    // restaurante aunque la preorden se haya creado antes de aprobarse el plan,
-    // se fusionan en una sola tarjeta unificada "Preorden con Plan".
-    if (order != null && !order.isDelivered) {
+    // 1. Preorden activa vigente (Solo Carta, con Plan, Híbrida u Oferta Flash).
+    // Regla estricta: una orden solo carta (`esSoloCarta == true`) NUNCA se
+    // fusiona con un Plan Activo; vive como Tarjeta 2 diferenciada.
+    if (order != null && !order.isDelivered && !order.estaExpiradoLocalmente) {
       final isFlash = controller.isFlashOfferOrder(order);
+      final isSoloCarta = order.esSoloCarta;
       final matchingPass = order.restaurantId != null
           ? state.passFor(order.restaurantId!)
           : null;
-      final hasActivePlanHere = matchingPass != null &&
-          matchingPass.remainingLunches > 0 &&
-          !matchingPass.isExpired;
-      final effectiveHasPlan = order.hasPlan || (!isFlash && hasActivePlanHere);
+      final effectiveHasPlan = !isFlash && !isSoloCarta && order.usaPlan;
+      final cashToPayCents = order.montoAPagarCentavos;
       final orderType = isFlash
           ? BocadooOrderCardType.flashOffer
           : (effectiveHasPlan
@@ -571,18 +584,32 @@ class _WalletDeck extends StatelessWidget {
           ? state.menuAvailabilityFor(order.restaurantId!)
           : MenuAvailabilityState.disponible;
       final isOrderMenuPublished =
-          orderMenuAvail != MenuAvailabilityState.sinPublicar;
+          isSoloCarta || orderMenuAvail != MenuAvailabilityState.sinPublicar;
       final hasQr = qrData.isNotEmpty && isOrderMenuPublished;
       final chipLabel = isFlash
           ? 'Flash · ${order.restaurantName}'
-          : (effectiveHasPlan
-              ? 'Orden c/Plan #${order.orderNumber}'
-              : 'Preorden #${order.orderNumber}');
+          : (isSoloCarta
+              ? 'Orden a la Carta #${order.orderNumber} · Por Cobrar'
+              : (effectiveHasPlan
+                  ? 'Orden c/Plan #${order.orderNumber}'
+                  : 'Preorden #${order.orderNumber}'));
       final chipIcon = isFlash
           ? Icons.bolt_rounded
-          : (effectiveHasPlan
-              ? Icons.confirmation_number_rounded
-              : Icons.receipt_long_rounded);
+          : (isSoloCarta
+              ? Icons.restaurant_menu_rounded
+              : (effectiveHasPlan
+                  ? Icons.confirmation_number_rounded
+                  : Icons.receipt_long_rounded));
+      final cartaPreview = order.cartaItems.isEmpty
+          ? null
+          : order.cartaItems
+                .take(2)
+                .map((c) => c.cantidad > 1 ? '${c.cantidad}x ${c.nombre}' : c.nombre)
+                .join(', ');
+      final deadlineLabel = order.venceEn != null
+          ? '${order.estimatedArrivalLabel ?? ''} · Límite ${EcuadorTime.formatHhmm(order.venceEn!)}'
+              .replaceFirst(RegExp(r'^\s*·\s*'), '')
+          : order.estimatedArrivalLabel;
 
       cards.add(
         _WalletCardData(
@@ -591,23 +618,31 @@ class _WalletDeck extends StatelessWidget {
           chipIcon: chipIcon,
           title: order.restaurantName,
           orderType: orderType,
-          totalCents: effectiveHasPlan
-              ? null
-              : (order.cashToCollectCents > 0
-                  ? order.cashToCollectCents
-                  : order.effectiveTotalCents),
+          totalCents: effectiveHasPlan ? null : cashToPayCents,
           availableLunches: effectiveHasPlan
               ? (matchingPass?.remainingLunches ?? order.planCreditsUsed)
               : null,
-          scheduledTime: order.estimatedArrivalLabel,
-          extraCashCents: effectiveHasPlan ? order.cashToCollectCents : 0,
+          scheduledTime: deadlineLabel,
+          extraCashCents: effectiveHasPlan ? cashToPayCents : 0,
+          extraPillLabelOverride: isSoloCarta
+              ? cartaPreview
+              : (effectiveHasPlan && cashToPayCents > 0
+                  ? 'Saldo caja: ${formatCents(cashToPayCents)}'
+                  : null),
           qrData: qrData,
           hasActiveOrderQr: hasQr,
           inactiveQrLabel:
               !isOrderMenuPublished ? 'Menú sin publicar' : 'Generando QR...',
-          statusBadgeLabel: effectiveHasPlan ? 'Cubierto por tu Plan' : null,
-          statusBadgeIcon:
-              effectiveHasPlan ? Icons.confirmation_number_rounded : null,
+          statusBadgeLabel: isSoloCarta
+              ? 'SOLO CARTA · NO DESCUENTA PLAN'
+              : (effectiveHasPlan
+                  ? (cashToPayCents > 0
+                      ? 'Plan + ${formatCents(cashToPayCents)} caja'
+                      : 'Cubierto por tu Plan')
+                  : null),
+          statusBadgeIcon: isSoloCarta
+              ? Icons.restaurant_menu_rounded
+              : (effectiveHasPlan ? Icons.confirmation_number_rounded : null),
           actionLabel: 'VER ESTADO',
           shortRestaurantId: order.restaurantId,
           displayCodeOverride: !AppMode.useMock ? '#${order.orderNumber}' : null,
@@ -688,32 +723,48 @@ class _WalletDeck extends StatelessWidget {
       }
     }
 
-    // 3. Planes activos (con QR dormido si aún no tienen orden no-flash en curso hoy)
+    // 3. Planes activos (Tarjeta 1 separada siempre de órdenes Solo Carta)
     final isOrderFlash = order != null && controller.isFlashOfferOrder(order);
     for (final pass in frontPasses) {
       final alreadyShownWithPlanOrder = order != null &&
           !order.isDelivered &&
+          !order.estaExpiradoLocalmente &&
           !isOrderFlash &&
+          !order.esSoloCarta &&
+          order.usaPlan &&
           order.restaurantId == pass.restaurantId;
       if (alreadyShownWithPlanOrder) continue;
 
       final menuAvail = state.menuAvailabilityFor(pass.restaurantId);
+      final passQr = (pass.qrToken != null && pass.qrToken!.isNotEmpty)
+          ? pass.qrToken!
+          : (AppMode.useMock
+              ? BocadooQrParser.generateQrPayload(pass.id, pass.userId)
+              : '');
+      final hasPassQr = passQr.isNotEmpty &&
+          pass.remainingLunches > 0 &&
+          !pass.isExpired &&
+          menuAvail == MenuAvailabilityState.disponible;
       final inactiveLabel = switch (menuAvail) {
         MenuAvailabilityState.sinPublicar => 'Menú sin publicar',
         MenuAvailabilityState.agotadoTotal => 'Menú agotado hoy',
         MenuAvailabilityState.disponible => 'Genera un pedido para obtener tu QR',
       };
       void openRest() => context.push('/customer/restaurants/${pass.restaurantId}');
+      final validityLabel =
+          '${pass.remainingLunches} disponibles · Vence ${pass.expiresAt.day.toString().padLeft(2, '0')}/${pass.expiresAt.month.toString().padLeft(2, '0')}';
 
       cards.add(
         _WalletCardData(
           keyId: 'pass:${pass.id}',
-          chipLabel: 'Plan · ${pass.restaurantName}',
+          chipLabel: 'Pase de Almuerzo · ${pass.restaurantName}',
           chipIcon: Icons.confirmation_number_rounded,
           title: pass.restaurantName,
           orderType: BocadooOrderCardType.preorderWithPlan,
           availableLunches: pass.remainingLunches,
-          hasActiveOrderQr: false,
+          extraPillLabelOverride: validityLabel,
+          qrData: passQr,
+          hasActiveOrderQr: hasPassQr,
           inactiveQrLabel: inactiveLabel,
           statusBadgeLabel: 'Plan Activo',
           actionLabel: 'PEDIR HOY',
@@ -1901,6 +1952,92 @@ class _Stamp extends StatelessWidget {
                 color: colors.onSurfaceVariant,
               ),
             ),
+    );
+  }
+}
+
+class _ExpiredOrderBanner extends StatelessWidget {
+  final ActiveOrder order;
+  final VoidCallback onNewOrder;
+  final VoidCallback onDismiss;
+
+  const _ExpiredOrderBanner({
+    required this.order,
+    required this.onNewOrder,
+    required this.onDismiss,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final b = context.bocadooColors;
+    final limit = order.venceEn != null
+        ? '${EcuadorTime.formatHhmm(order.venceEn!)} UTC-5'
+        : (order.estimatedArrivalLabel ?? '');
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.errorContainer,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.error.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.timer_off_rounded, size: 20, color: b.danger),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Orden Expirada · #${order.orderNumber}',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: colors.onErrorContainer,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: onDismiss,
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: colors.onErrorContainer,
+                ),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            limit.isNotEmpty
+                ? 'Tu pedido en ${order.restaurantName} superó la hora límite ($limit) y el QR fue bloqueado.'
+                : 'Tu pedido en ${order.restaurantName} expiró y el QR fue bloqueado.',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: colors.onErrorContainer,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(
+              onPressed: onNewOrder,
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.error,
+                foregroundColor: colors.onError,
+                visualDensity: VisualDensity.compact,
+              ),
+              icon: const Icon(Icons.restaurant_menu_rounded, size: 16),
+              label: const Text('Hacer nuevo pedido'),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

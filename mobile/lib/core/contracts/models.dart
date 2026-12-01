@@ -27,13 +27,13 @@ enum ManualOccupancyStatus { libre, concurrido, lleno, cerrado }
 /// Estado público efectivo del restaurante visible para Caja y Comensal.
 enum RestaurantEffectiveStatus { libre, concurrido, lleno, agotadoHoy, cerrado }
 
-ManualOccupancyStatus parseManualOccupancy(String? raw) =>
-    switch ((raw ?? '').toUpperCase()) {
-      'CERRADO' || 'PAUSADO' => ManualOccupancyStatus.cerrado,
-      'LLENO' => ManualOccupancyStatus.lleno,
-      'CONCURRIDO' || 'MODERADO' || 'MOVIDO' => ManualOccupancyStatus.concurrido,
-      _ => ManualOccupancyStatus.libre,
-    };
+ManualOccupancyStatus parseManualOccupancy(String? raw) => switch ((raw ?? '')
+    .toUpperCase()) {
+  'CERRADO' || 'PAUSADO' => ManualOccupancyStatus.cerrado,
+  'LLENO' => ManualOccupancyStatus.lleno,
+  'CONCURRIDO' || 'MODERADO' || 'MOVIDO' => ManualOccupancyStatus.concurrido,
+  _ => ManualOccupancyStatus.libre,
+};
 
 /// Fuente de verdad unificada del estado público del restaurante.
 @immutable
@@ -72,13 +72,12 @@ class RestaurantPublicStatus {
 
   /// Código de compatibilidad (`LIBRE`, `MOVIDO`, `LLENO`, `CERRADO`).
   String get legacyOccupancy => switch (effective) {
-        RestaurantEffectiveStatus.concurrido => 'MOVIDO',
-        RestaurantEffectiveStatus.lleno ||
-        RestaurantEffectiveStatus.agotadoHoy =>
-          'LLENO',
-        RestaurantEffectiveStatus.cerrado => 'CERRADO',
-        RestaurantEffectiveStatus.libre => 'LIBRE',
-      };
+    RestaurantEffectiveStatus.concurrido => 'MOVIDO',
+    RestaurantEffectiveStatus.lleno ||
+    RestaurantEffectiveStatus.agotadoHoy => 'LLENO',
+    RestaurantEffectiveStatus.cerrado => 'CERRADO',
+    RestaurantEffectiveStatus.libre => 'LIBRE',
+  };
 
   @override
   bool operator ==(Object other) =>
@@ -107,18 +106,20 @@ RestaurantPublicStatus resolveRestaurantPublicStatus({
   bool ignoreClock = false,
 }) {
   final clock = now ?? DateTime.now();
-  final fullActive = manual == ManualOccupancyStatus.lleno &&
+  final fullActive =
+      manual == ManualOccupancyStatus.lleno &&
       (ignoreClock || fullUntil == null || fullUntil.isAfter(clock));
-  final concurridoActive = manual == ManualOccupancyStatus.concurrido &&
+  final concurridoActive =
+      manual == ManualOccupancyStatus.concurrido &&
       (ignoreClock ||
           concurridoUntil == null ||
           concurridoUntil.isAfter(clock));
   final effectiveManual = !isOpen
       ? ManualOccupancyStatus.cerrado
       : ((manual == ManualOccupancyStatus.lleno && !fullActive) ||
-              (manual == ManualOccupancyStatus.concurrido && !concurridoActive))
-          ? ManualOccupancyStatus.libre
-          : manual;
+            (manual == ManualOccupancyStatus.concurrido && !concurridoActive))
+      ? ManualOccupancyStatus.libre
+      : manual;
 
   if (effectiveManual == ManualOccupancyStatus.cerrado) {
     return const RestaurantPublicStatus(
@@ -165,6 +166,7 @@ class CustomerPass {
   final String restaurantId;
   final String restaurantName;
   final String? avatarUrl;
+  final String? qrToken;
 
   const CustomerPass({
     required this.id,
@@ -179,6 +181,7 @@ class CustomerPass {
     required this.restaurantId,
     required this.restaurantName,
     this.avatarUrl,
+    this.qrToken,
   });
 
   bool get isExpiringSoon {
@@ -247,7 +250,8 @@ class CustomerPass {
       planName: map['planName'] as String? ?? '',
       totalLunches: map['totalLunches'] as int? ?? 0,
       remainingLunches: map['remainingLunches'] as int? ?? 0,
-      expiresAt: DateTime.tryParse(map['expiresAt'] as String? ?? '') ??
+      expiresAt:
+          DateTime.tryParse(map['expiresAt'] as String? ?? '') ??
           DateTime.now().add(const Duration(days: 30)),
       status: map['status'] as String? ?? 'ACTIVO',
       restaurantId: map['restaurantId'] as String? ?? '',
@@ -368,20 +372,22 @@ class Restaurant {
       todayMenu.where((m) => m.category == 'Plato Fuerte').toList();
   List<MenuItem> get breakfasts =>
       todayMenu.where((m) => m.category == 'Desayuno').toList();
-  bool get hasMenu => soups.isNotEmpty || mains.isNotEmpty || todayMenu.isNotEmpty;
+  bool get hasMenu =>
+      soups.isNotEmpty || mains.isNotEmpty || todayMenu.isNotEmpty;
   bool get hasOffer => offers.isNotEmpty;
   bool get hasBreakfastToday => breakfasts.any((b) => !b.isSoldOut);
 
   MenuAvailabilityState get menuAvailabilityState => evaluateMenuAvailability(
-        isPublished: todayMenu.isNotEmpty,
-        items: [
-          for (final m in todayMenu)
-            (isMain: m.category == 'Plato Fuerte', isSoldOut: m.isSoldOut),
-        ],
-      );
+    isPublished: todayMenu.isNotEmpty,
+    items: [
+      for (final m in todayMenu)
+        (isMain: m.category == 'Plato Fuerte', isSoldOut: m.isSoldOut),
+    ],
+  );
 
   bool get isMenuSoldOutToday =>
-      menuSoldOut || menuAvailabilityState == MenuAvailabilityState.agotadoTotal;
+      menuSoldOut ||
+      menuAvailabilityState == MenuAvailabilityState.agotadoTotal;
 
   Restaurant copyWith({
     String? id,
@@ -491,32 +497,32 @@ class RestaurantOffer {
       !appliesToday || endsAt == null || endsAt!.isAfter(now);
 
   RestaurantOffer withSlotsLeft(int value) => RestaurantOffer(
-        id: id,
-        restaurantId: restaurantId,
-        title: title,
-        badge: badge,
-        price: price,
-        originalPrice: originalPrice,
-        slotsLeft: value < 0 ? 0 : value,
-        availableNow: availableNow,
-        appliesToday: appliesToday,
-        reservable: reservable,
-        endsAt: endsAt,
-      );
+    id: id,
+    restaurantId: restaurantId,
+    title: title,
+    badge: badge,
+    price: price,
+    originalPrice: originalPrice,
+    slotsLeft: value < 0 ? 0 : value,
+    availableNow: availableNow,
+    appliesToday: appliesToday,
+    reservable: reservable,
+    endsAt: endsAt,
+  );
 
   RestaurantOffer withEndsAt(DateTime? value) => RestaurantOffer(
-        id: id,
-        restaurantId: restaurantId,
-        title: title,
-        badge: badge,
-        price: price,
-        originalPrice: originalPrice,
-        slotsLeft: slotsLeft,
-        availableNow: availableNow,
-        appliesToday: appliesToday,
-        reservable: reservable,
-        endsAt: value,
-      );
+    id: id,
+    restaurantId: restaurantId,
+    title: title,
+    badge: badge,
+    price: price,
+    originalPrice: originalPrice,
+    slotsLeft: slotsLeft,
+    availableNow: availableNow,
+    appliesToday: appliesToday,
+    reservable: reservable,
+    endsAt: value,
+  );
 }
 
 /// Plan que un local publica para que el comensal lo solicite.
@@ -619,22 +625,61 @@ class ActiveOrder {
   /// Canal en que se paga el saldo (p. ej. `EFECTIVO`), si el backend lo informa.
   final String? balancePaymentChannel;
 
-  bool get isDelivered => status == 'ENTREGADO';
+  /// `false` cuando `almuerzo == null` en el pedido (solo carta).
+  final bool hasAlmuerzo;
+
+  /// Ítems de carta fija (`A_LA_CARTA`, `EXTRA`, `BEBIDA`) asociados al pedido.
+  final List<OrderQuoteLine> cartaItems;
+
+  /// Cotización oficial del backend — fuente única de verdad financiera y de plan.
+  final OrderQuote? cotizacion;
+
+  /// Estado crudo del backend (`EN_CAMINO`, `EXPIRADA`, `ENTREGADO`, etc.).
+  final String rawEstado;
+
+  DateTime? get venceEn => expiresAt;
+
+  bool get esSoloCarta => !hasAlmuerzo && cartaItems.isNotEmpty;
+
+  bool get usaPlan =>
+      cotizacion?.lineas.any((l) => l.fuente == 'PLAN' && l.omitida == null) ??
+      false;
+
+  int get montoAPagarCentavos {
+    if (cotizacion != null) {
+      return cotizacion!.saldoPorCobrarCentavos;
+    }
+    return cashToCollectCents > 0
+        ? cashToCollectCents
+        : (effectiveBaseCents + effectiveSurchargeCents);
+  }
+
+  bool get estaExpiradoLocalmente {
+    final normalizedRaw = rawEstado.trim().toUpperCase();
+    final normalizedUi = status.trim().toUpperCase();
+    if (normalizedRaw == 'EXPIRADA' || normalizedUi == 'EXPIRADA') {
+      return true;
+    }
+    if (expiresAt != null &&
+        DateTime.now().toUtc().isAfter(expiresAt!.toUtc())) {
+      return true;
+    }
+    return false;
+  }
+
+  bool get isDelivered =>
+      status == 'ENTREGADO' || rawEstado.trim().toUpperCase() == 'ENTREGADO';
 
   int get effectiveBaseCents =>
       basePriceCents > 0 ? basePriceCents : (singleLunchPrice * 100).round();
 
   int get effectiveSurchargeCents => takeaway
       ? (takeawaySurchargeCents > 0
-          ? takeawaySurchargeCents
-          : (takeawaySurcharge * 100).round())
+            ? takeawaySurchargeCents
+            : (takeawaySurcharge * 100).round())
       : 0;
 
-  int get effectiveTotalCents {
-    if (hasPlan) return 0;
-    if (totalCents > 0) return totalCents;
-    return effectiveBaseCents + effectiveSurchargeCents;
-  }
+  int get effectiveTotalCents => montoAPagarCentavos;
 
   const ActiveOrder({
     this.id,
@@ -659,6 +704,10 @@ class ActiveOrder {
     this.planCreditsUsed = 0,
     this.cashToCollectCents = 0,
     this.balancePaymentChannel,
+    this.hasAlmuerzo = true,
+    this.cartaItems = const [],
+    this.cotizacion,
+    this.rawEstado = 'EN_CAMINO',
   });
 }
 
@@ -925,27 +974,26 @@ class SharedTable {
     DateTime? scheduledAt,
     int? partySize,
     bool? takeaway,
-  }) =>
-      SharedTable(
-        id: id,
-        restaurantId: restaurantId,
-        restaurantName: restaurantName,
-        hostName: hostName,
-        time: time ?? this.time,
-        qrPayload: qrPayload,
-        shareUrl: shareUrl,
-        mode: mode ?? this.mode,
-        members: members ?? this.members,
-        onTheWay: onTheWay ?? this.onTheWay,
-        status: status ?? this.status,
-        scheduledAt: scheduledAt ?? this.scheduledAt,
-        partySize: partySize ?? this.partySize,
-        takeaway: takeaway ?? this.takeaway,
-        occupancyLabel: occupancyLabel,
-        soups: soups,
-        mains: mains,
-        takeawaySurcharge: takeawaySurcharge,
-      );
+  }) => SharedTable(
+    id: id,
+    restaurantId: restaurantId,
+    restaurantName: restaurantName,
+    hostName: hostName,
+    time: time ?? this.time,
+    qrPayload: qrPayload,
+    shareUrl: shareUrl,
+    mode: mode ?? this.mode,
+    members: members ?? this.members,
+    onTheWay: onTheWay ?? this.onTheWay,
+    status: status ?? this.status,
+    scheduledAt: scheduledAt ?? this.scheduledAt,
+    partySize: partySize ?? this.partySize,
+    takeaway: takeaway ?? this.takeaway,
+    occupancyLabel: occupancyLabel,
+    soups: soups,
+    mains: mains,
+    takeawaySurcharge: takeawaySurcharge,
+  );
 }
 
 /// Perfil del comensal (C6).
@@ -1342,4 +1390,3 @@ class TransactionSummary {
     );
   }
 }
-

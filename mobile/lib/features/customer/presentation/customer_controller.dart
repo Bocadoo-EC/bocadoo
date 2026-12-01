@@ -15,6 +15,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/network/polling.dart';
 import '../../../core/session/session_notifier.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/order_expiration_watcher.dart';
 import '../data/api_customer_repo.dart';
 import '../data/local_customer_cache.dart';
 import '../data/mock_customer_repo.dart';
@@ -132,6 +133,7 @@ class CustomerUiState {
   final Map<String, StampCard> stampCards;
   final ActiveTable? activeTable;
   final ActiveOrder? activeOrder;
+  final ActiveOrder? expiredOrder;
   final PendingFeedback? pendingFeedback;
   final List<PendingPlanRequest> pendingPlanRequests;
   final String? focusedWalletCardKey;
@@ -165,6 +167,7 @@ class CustomerUiState {
     this.stampCards = const {},
     this.activeTable,
     this.activeOrder,
+    this.expiredOrder,
     this.pendingFeedback,
     this.pendingPlanRequests = const [],
     this.focusedWalletCardKey,
@@ -211,11 +214,16 @@ class CustomerUiState {
   bool hasPublishedTodayMenu(String restaurantId) =>
       menuAvailabilityFor(restaurantId) == MenuAvailabilityState.disponible;
 
+  bool get hasBlockingActiveOrder =>
+      activeOrder != null &&
+      !activeOrder!.isDelivered &&
+      !activeOrder!.estaExpiradoLocalmente;
+
   CustomerPass? get currentPass =>
       passes.isEmpty ? null : passes[passIndex.clamp(0, passes.length - 1)];
 
   List<QrMode> get availableQrModes => [
-        if (activeOrder != null) QrMode.preorden,
+        if (hasBlockingActiveOrder) QrMode.preorden,
         if (activeTable != null) QrMode.mesa,
         if (passes.isNotEmpty) QrMode.plan,
       ];
@@ -410,6 +418,8 @@ class CustomerUiState {
     bool clearActiveTable = false,
     ActiveOrder? activeOrder,
     bool clearActiveOrder = false,
+    ActiveOrder? expiredOrder,
+    bool clearExpiredOrder = false,
     bool clearPendingFeedback = false,
     List<PendingPlanRequest>? pendingPlanRequests,
     String? focusedWalletCardKey,
@@ -447,6 +457,7 @@ class CustomerUiState {
       stampCards: stampCards ?? this.stampCards,
       activeTable: clearActiveTable ? null : activeTable ?? this.activeTable,
       activeOrder: clearActiveOrder ? null : activeOrder ?? this.activeOrder,
+      expiredOrder: clearExpiredOrder ? null : expiredOrder ?? this.expiredOrder,
       pendingFeedback: clearPendingFeedback ? null : pendingFeedback,
       pendingPlanRequests: pendingPlanRequests ?? this.pendingPlanRequests,
       focusedWalletCardKey: focusedWalletCardKey ?? this.focusedWalletCardKey,
@@ -495,6 +506,7 @@ class CustomerController extends ChangeNotifier {
   Future<void> Function()? _undoAction;
   LifecyclePollingController? _orderPoller;
   LifecyclePollingController? _restaurantsPoller;
+  OrderExpirationWatcher? _expirationWatcher;
   bool _disposed = false;
   bool _paseVisible = false;
   bool _restaurantsVisible = false;
@@ -665,6 +677,47 @@ class CustomerController extends ChangeNotifier {
     FlashOffersLiveSync.instance.addListener(_onFlashOfferLiveSync);
     RestaurantStatusLiveSync.instance.addListener(_onRestaurantStatusLiveSync);
     MenuAndCartaLiveSync.instance.addListener(_onMenuCartaLiveSync);
+    _expirationWatcher = OrderExpirationWatcher(
+      onLocalTick: _handleLocalOrderExpirationTick,
+      onRemoteSync: refreshLive,
+    );
+    try {
+      _expirationWatcher?.start();
+    } catch (_) {
+      // Tests sin WidgetsBinding inicializado.
+    }
+  }
+
+  bool _handleLocalOrderExpirationTick() {
+    if (_disposed) return false;
+    final current = _state.activeOrder;
+    if (current == null || current.isDelivered) return false;
+    if (!current.estaExpiradoLocalmente) return false;
+    _emit(
+      _state.copyWith(
+        expiredOrder: current,
+        clearActiveOrder: true,
+      ),
+    );
+    _syncOrderPolling(
+      null,
+      table: _state.activeTable,
+      passes: _state.passes,
+      menuPublishedByRest: _state.todayMenuPublishedByRest,
+      pendingPlanRequests: _state.pendingPlanRequests,
+    );
+    return true;
+  }
+
+  /// El comensal cerró el banner "Orden Expirada" o eligió hacer otro pedido.
+  Future<void> dismissExpiredOrder() async {
+    final expired = _state.expiredOrder;
+    _emit(_state.copyWith(clearExpiredOrder: true));
+    if (expired != null && expired.orderNumber.isNotEmpty) {
+      try {
+        await _repository.acknowledgeOrder(expired.orderNumber);
+      } catch (_) {}
+    }
   }
 
   void _onMenuCartaLiveSync() {
@@ -1030,7 +1083,18 @@ class CustomerController extends ChangeNotifier {
       final passes = await passesFuture;
       final restaurants = await restaurantsFuture;
       final table = await tableFuture;
-      final order = await orderFuture;
+      final rawOrder = await orderFuture;
+      final order =
+          (rawOrder != null && !rawOrder.estaExpiradoLocalmente)
+              ? rawOrder
+              : null;
+      final expiredOnLoad = order != null
+          ? null
+          : (rawOrder != null && rawOrder.estaExpiradoLocalmente
+              ? rawOrder
+              : await _repository
+                  .getLatestExpiredOrderToday()
+                  .then<ActiveOrder?>((v) => v, onError: (_) => null));
       final activity = await activityFuture;
       final feedback = await feedbackFuture;
       final stamps = <String, StampCard>{};
@@ -1080,6 +1144,7 @@ class CustomerController extends ChangeNotifier {
         stampCards: stamps,
         activeTable: effectiveTable,
         activeOrder: order,
+        expiredOrder: order != null ? null : (expiredOnLoad ?? _state.expiredOrder),
         pendingFeedback: feedback,
         pendingPlanRequests: reconciled.remaining,
         focusedWalletCardKey: firstActivated != null
@@ -1141,12 +1206,30 @@ class CustomerController extends ChangeNotifier {
     try {
       final previousOrder = _state.activeOrder;
       final previousTable = _state.activeTable;
-      final order = await _repository.getActiveOrder();
+      final rawOrder = await _repository.getActiveOrder();
+      final order =
+          (rawOrder != null && !rawOrder.estaExpiradoLocalmente)
+              ? rawOrder
+              : null;
+      ActiveOrder? expiredOrder;
+      if (order == null) {
+        if (rawOrder != null && rawOrder.estaExpiradoLocalmente) {
+          expiredOrder = rawOrder;
+        } else if (previousOrder != null &&
+            previousOrder.estaExpiradoLocalmente) {
+          expiredOrder = previousOrder;
+        } else {
+          try {
+            expiredOrder = await _repository.getLatestExpiredOrderToday();
+          } catch (_) {}
+        }
+      }
       final table = await _repository.getActiveTable();
-      final orderJustFinished = (previousOrder != null && order == null) ||
-          (order != null &&
-              order.isDelivered &&
-              !(previousOrder?.isDelivered ?? false));
+      final orderJustFinished = expiredOrder == null &&
+          ((previousOrder != null && order == null) ||
+              (order != null &&
+                  order.isDelivered &&
+                  !(previousOrder?.isDelivered ?? false)));
       final tableJustFinished = previousTable != null && table == null;
 
       List<CustomerPass>? updatedPasses;
@@ -1188,14 +1271,15 @@ class CustomerController extends ChangeNotifier {
           DateTime.now().difference(_lastSseRedemptionAt!) <
               const Duration(seconds: 6);
       if (orderJustFinished && previousOrder != null && !recentSse) {
-        final effectivePlanOrder = previousOrder.hasPlan ||
-            (previousOrder.restaurantId != null &&
-                activePasses.any(
-                  (p) =>
-                      p.restaurantId == previousOrder.restaurantId &&
-                      p.remainingLunches > 0 &&
-                      !p.isExpired,
-                ));
+        final effectivePlanOrder = !previousOrder.esSoloCarta &&
+            (previousOrder.usaPlan ||
+                (previousOrder.restaurantId != null &&
+                    activePasses.any(
+                      (p) =>
+                          p.restaurantId == previousOrder.restaurantId &&
+                          p.remainingLunches > 0 &&
+                          !p.isExpired,
+                    )));
         notice = effectivePlanOrder
             ? 'Descontado 1 almuerzo de tu plan en ${previousOrder.restaurantName}.'
             : 'Pedido #${previousOrder.orderNumber} confirmado en ${previousOrder.restaurantName}.';
@@ -1204,7 +1288,7 @@ class CustomerController extends ChangeNotifier {
             ? '1 almuerzo descontado del plan'
             : '¡Orden aprobada!';
         celebrationSubtitle = effectivePlanOrder
-            ? (previousOrder.cashToCollectCents > 0
+            ? (previousOrder.montoAPagarCentavos > 0
                 ? '${previousOrder.restaurantName} · Descontado 1 almuerzo del plan + extras'
                 : '${previousOrder.restaurantName} · Descontado 1 almuerzo de tu plan')
             : '${previousOrder.restaurantName} · Pedido #${previousOrder.orderNumber} confirmado';
@@ -1236,6 +1320,8 @@ class CustomerController extends ChangeNotifier {
         recentActivity: updatedActivity,
         activeOrder: order,
         clearActiveOrder: order == null,
+        expiredOrder: order != null ? null : (expiredOrder ?? _state.expiredOrder),
+        clearExpiredOrder: order != null,
         activeTable: effectiveTable,
         clearActiveTable: effectiveTable == null,
         consumptionNotice: notice,
@@ -1784,7 +1870,7 @@ class CustomerController extends ChangeNotifier {
     bool takeaway = false,
     List<({String platoId, int quantity})> cartaItems = const [],
   }) async {
-    if (_state.activeOrder != null && !_state.activeOrder!.isDelivered) {
+    if (_state.hasBlockingActiveOrder) {
       return null;
     }
     try {
@@ -1815,10 +1901,12 @@ class CustomerController extends ChangeNotifier {
     lastActionError = null;
     lastActionErrorCode = null;
     lastActionConflict = false;
-    if (_state.activeOrder != null && !_state.activeOrder!.isDelivered) {
+    if (_state.hasBlockingActiveOrder) {
       final latest = await _repository.getActiveOrder();
-      if (latest != null && !latest.isDelivered) {
-        _emit(_state.copyWith(activeOrder: latest));
+      if (latest != null &&
+          !latest.isDelivered &&
+          !latest.estaExpiradoLocalmente) {
+        _emit(_state.copyWith(activeOrder: latest, clearExpiredOrder: true));
         lastActionError = 'Ya tienes una orden activa pendiente.';
         return false;
       }
@@ -1844,13 +1932,14 @@ class CustomerController extends ChangeNotifier {
           _state.passes.indexWhere((p) => p.restaurantId == restaurant.id);
       _emit(_state.copyWith(
         activeOrder: order,
+        clearExpiredOrder: true,
         selectedQrMode: QrMode.preorden,
         passIndex: matchingPassIdx >= 0 ? matchingPassIdx : _state.passIndex,
         focusedWalletCardKey: 'order:${order.orderNumber}',
         walletFocusTick: _state.walletFocusTick + 1,
       ));
       _syncOrderPolling(order);
-      if (order.hasPlan) {
+      if (order.usaPlan) {
         unawaited(loadDashboard(silent: true));
       }
       _startUndo('Pedido enviado · Deshacer', () async {
@@ -2222,6 +2311,7 @@ class CustomerController extends ChangeNotifier {
     _undoTimer?.cancel();
     _orderPoller?.dispose();
     _restaurantsPoller?.dispose();
+    _expirationWatcher?.dispose();
     _disconnectPaseSse(keepFallback: false);
     super.dispose();
   }
@@ -2240,6 +2330,17 @@ final customerControllerProvider = Provider<CustomerController>((ref) {
   controller.loadDashboard();
   ref.onDispose(controller.dispose);
   return controller;
+});
+
+/// Preorden activa vigente del comensal (`GET /v1/mis/pedidos`).
+final misPedidosProvider = Provider<ActiveOrder?>((ref) {
+  final controller = ref.watch(customerControllerProvider);
+  void onChanged() => ref.invalidateSelf();
+  controller.addListener(onChanged);
+  ref.onDispose(() => controller.removeListener(onChanged));
+  return controller.state.hasBlockingActiveOrder
+      ? controller.state.activeOrder
+      : null;
 });
 
 /// Local y menú para la ficha (C3), también cuando se abre por ruta directa.

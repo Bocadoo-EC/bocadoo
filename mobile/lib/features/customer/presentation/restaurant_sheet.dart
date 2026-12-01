@@ -382,7 +382,7 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
 
     final hasBreakfasts = r.breakfasts.isNotEmpty;
     final breakfastMode = hasBreakfasts && draft.breakfastMode;
-    final hasActiveOrder = s.activeOrder != null;
+    final hasActiveOrder = s.hasBlockingActiveOrder;
     final publicStatus = ref.watch(restaurantPublicStatusProvider(r.id));
     final forceTakeaway = publicStatus.isFull;
     final takeaway = forceTakeaway || draft.takeaway;

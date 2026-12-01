@@ -579,36 +579,94 @@ class MockCustomerRepository implements ICustomerRepository {
     return mine.isEmpty ? null : _toActiveOrder(mine.last);
   }
 
-  static ActiveOrder _toActiveOrder(DemoPreorder o) => ActiveOrder(
-    orderNumber: o.number,
-    restaurantId: o.restaurantId,
-    restaurantName: o.restaurantName,
-    qrPayload: (o.flashQrCode != null && o.flashQrCode!.isNotEmpty)
-        ? o.flashQrCode!
-        : BocadooQrParser.generateOrderCode(
-            o.number,
-            orderId: o.number,
-            restaurantId: o.restaurantId,
+  static ActiveOrder _toActiveOrder(DemoPreorder o) {
+    final hasAlmuerzo =
+        (o.soup != null && o.soup!.isNotEmpty) ||
+        (o.main != null && o.main!.isNotEmpty) ||
+        (o.offerId != null && o.offerId!.isNotEmpty);
+    final cartaLines = o.cashItems
+        .map(
+          (name) => OrderQuoteLine(
+            ref: 'carta-$name',
+            tipo: 'A_LA_CARTA',
+            nombre: name,
+            cantidad: 1,
+            precioUnitarioCentavos: 0,
+            subtotalCentavos: 0,
+            recargoCentavos: 0,
+            fuente: 'CAJA',
+            cubiertoPorPlanCentavos: 0,
+            porCobrarCentavos: 0,
           ),
-    status: o.status == PreorderStatus.delivered ? 'ENTREGADO' : 'PREPARANDO',
-    detail: o.detail,
-    soup: o.soup,
-    main: o.main,
-    takeaway: o.takeaway,
-    takeawaySurcharge: o.takeawaySurcharge,
-    singleLunchPrice: o.singleLunchPrice,
-    basePriceCents: o.effectiveBaseCents,
-    takeawaySurchargeCents: o.effectiveSurchargeCents,
-    totalCents: o.effectiveTotalCents,
-    estimatedArrivalLabel: o.estimatedArrivalLabel,
-    hasPlan: o.hasPlan,
-    planCreditsUsed: o.planCreditsUsed,
-    cashToCollectCents: o.cashToCollectCents,
-    expiresAt: o.expiresAt,
-    paidAmount: o.status == PreorderStatus.delivered
-        ? Money.fromCents(o.effectiveTotalCents)
-        : null,
-  );
+        )
+        .toList();
+    final saldoCentavos = o.hasPlan && hasAlmuerzo
+        ? o.cashToCollectCents
+        : o.effectiveTotalCents;
+    final quote = OrderQuote(
+      estimada: true,
+      subtotalCentavos: saldoCentavos,
+      recargoCentavos: hasAlmuerzo ? o.effectiveSurchargeCents : 0,
+      totalCentavos: o.effectiveTotalCents,
+      cubiertoPorPlanCentavos: o.hasPlan && hasAlmuerzo ? o.effectiveBaseCents : 0,
+      saldoPorCobrarCentavos: saldoCentavos,
+      lineas: [
+        if (hasAlmuerzo)
+          OrderQuoteLine(
+            ref: 'almuerzo',
+            tipo: o.offerId != null ? 'OFERTA' : 'ALMUERZO',
+            nombre: o.main ?? o.soup ?? 'Almuerzo del día',
+            cantidad: 1,
+            precioUnitarioCentavos: o.effectiveBaseCents,
+            subtotalCentavos: o.effectiveBaseCents,
+            recargoCentavos: o.effectiveSurchargeCents,
+            fuente: o.hasPlan ? 'PLAN' : 'CAJA',
+            cubiertoPorPlanCentavos: o.hasPlan ? o.effectiveBaseCents : 0,
+            porCobrarCentavos: o.hasPlan ? 0 : o.effectiveTotalCents,
+          ),
+        ...cartaLines,
+      ],
+    );
+    return ActiveOrder(
+      orderNumber: o.number,
+      restaurantId: o.restaurantId,
+      restaurantName: o.restaurantName,
+      qrPayload: (o.flashQrCode != null && o.flashQrCode!.isNotEmpty)
+          ? o.flashQrCode!
+          : (!hasAlmuerzo && cartaLines.isNotEmpty
+              ? 'BCD-ORD-${o.number}'
+              : BocadooQrParser.generateOrderCode(
+                  o.number,
+                  orderId: o.number,
+                  restaurantId: o.restaurantId,
+                )),
+      status: o.status == PreorderStatus.delivered ? 'ENTREGADO' : 'PREPARANDO',
+      rawEstado: o.status == PreorderStatus.delivered ? 'ENTREGADO' : 'EN_CAMINO',
+      detail: o.detail,
+      soup: o.soup,
+      main: o.main,
+      takeaway: o.takeaway,
+      takeawaySurcharge: o.takeawaySurcharge,
+      singleLunchPrice: o.singleLunchPrice,
+      basePriceCents: o.effectiveBaseCents,
+      takeawaySurchargeCents: o.effectiveSurchargeCents,
+      totalCents: o.effectiveTotalCents,
+      estimatedArrivalLabel: o.estimatedArrivalLabel,
+      hasPlan: o.hasPlan && hasAlmuerzo,
+      planCreditsUsed: o.planCreditsUsed,
+      cashToCollectCents: saldoCentavos,
+      expiresAt: o.expiresAt,
+      hasAlmuerzo: hasAlmuerzo,
+      cartaItems: cartaLines,
+      cotizacion: quote,
+      paidAmount: o.status == PreorderStatus.delivered
+          ? Money.fromCents(saldoCentavos)
+          : null,
+    );
+  }
+
+  @override
+  Future<ActiveOrder?> getLatestExpiredOrderToday() async => null;
 
   @override
   Future<bool> acknowledgeOrder(String orderNumber) async {

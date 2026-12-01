@@ -8,6 +8,7 @@ import '../../../core/config/app_mode.dart';
 import '../../../core/contracts/models.dart';
 import '../../../core/contracts/qr_parser.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import 'customer_controller.dart';
 import 'customer_widgets.dart' show formatCents;
 import 'social_widgets.dart';
@@ -45,8 +46,15 @@ class _OrderStatusSheetState extends ConsumerState<OrderStatusSheet> {
     final colors = context.colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final controller = ref.watch(customerControllerProvider);
-    final order = controller.state.activeOrder;
-    final found = order != null && order.orderNumber == widget.orderId;
+    final activeOrder = controller.state.activeOrder;
+    final expiredCandidate = controller.state.expiredOrder;
+    final order = (activeOrder != null && activeOrder.orderNumber == widget.orderId)
+        ? activeOrder
+        : ((expiredCandidate != null &&
+                expiredCandidate.orderNumber == widget.orderId)
+            ? expiredCandidate
+            : null);
+    final found = order != null;
 
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * (found ? 0.88 : 0.5),
@@ -88,43 +96,126 @@ class _OrderStatusSheetState extends ConsumerState<OrderStatusSheet> {
     final colors = context.colorScheme;
     final b = context.bocadooColors;
     final textTheme = Theme.of(context).textTheme;
-    final left = order.expiresAt?.difference(DateTime.now());
-    final expired = left != null && left.isNegative;
-    final countdown = left == null || expired
+    final left = order.expiresAt?.difference(DateTime.now().toUtc());
+    final expired = order.estaExpiradoLocalmente || (left != null && left.isNegative);
+    final deadlineLabel = order.expiresAt != null
+        ? EcuadorTime.formatHhmm(order.expiresAt!)
+        : order.estimatedArrivalLabel;
+
+    if (expired) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: colors.errorContainer,
+              borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+              border: Border.all(
+                color: colors.error.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    SocialBadge(
+                      label: 'Orden #${order.orderNumber}',
+                      background: colors.error,
+                      foreground: colors.onError,
+                    ),
+                    const Spacer(),
+                    SocialBadge(
+                      label: 'Orden Expirada',
+                      icon: Icons.timer_off_rounded,
+                      background: colors.surface,
+                      foreground: b.danger,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Icon(
+                  Icons.qr_code_2_rounded,
+                  size: 56,
+                  color: colors.onErrorContainer.withValues(alpha: 0.45),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Orden Expirada',
+                  textAlign: TextAlign.center,
+                  style: (textTheme.titleLarge ?? const TextStyle()).copyWith(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                    color: colors.onErrorContainer,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  deadlineLabel != null && deadlineLabel.isNotEmpty
+                      ? 'Esta preorden en ${order.restaurantName} superó su hora límite ($deadlineLabel UTC-5). El código QR fue bloqueado.'
+                      : 'Esta preorden en ${order.restaurantName} expiró y su código QR fue bloqueado.',
+                  textAlign: TextAlign.center,
+                  style: (textTheme.bodyMedium ?? const TextStyle()).copyWith(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
+                    color: colors.onErrorContainer,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                ElevatedButton.icon(
+                  onPressed: () async {
+                    final router = GoRouter.of(context);
+                    await controller.dismissExpiredOrder();
+                    if (!context.mounted) return;
+                    router.pop();
+                    router.go('/customer/restaurants');
+                  },
+                  icon: const Icon(Icons.restaurant_menu_rounded),
+                  label: const Text('Hacer nuevo pedido'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    final countdown = left == null
         ? null
         : '${left.inMinutes}:${(left.inSeconds % 60).toString().padLeft(2, '0')}';
 
-    final matchingPass = order.restaurantId != null
-        ? controller.state.passFor(order.restaurantId!)
-        : null;
-    final hasActivePlanHere = matchingPass != null &&
-        matchingPass.remainingLunches > 0 &&
-        !matchingPass.isExpired;
-    final effectiveHasPlan = order.hasPlan || hasActivePlanHere;
-    final extraCashOnly = order.hasPlan ? order.cashToCollectCents : 0;
+    final isSoloCarta = order.esSoloCarta;
+    final effectiveHasPlan = !isSoloCarta && order.usaPlan;
+    final cashToPay = order.montoAPagarCentavos;
+    final extraCashOnly = effectiveHasPlan ? cashToPay : 0;
 
     final isReady = order.status == 'LISTO' || order.status == 'ENTREGADO';
     final currentStep = isReady ? 2 : 1; // 0: Recibida, 1: En cocina, 2: Lista/En caja
-    final cashToPay = order.cashToCollectCents > 0
-        ? order.cashToCollectCents
-        : order.effectiveTotalCents;
 
     final String contextualRule;
     final IconData contextualIcon;
     final Color contextualBg;
     final Color contextualFg;
-    if (effectiveHasPlan && extraCashOnly <= 0) {
+    if (isSoloCarta) {
+      contextualIcon = Icons.restaurant_menu_rounded;
+      contextualBg = colors.primaryContainer.withValues(alpha: 0.65);
+      contextualFg = colors.onPrimaryContainer;
+      contextualRule =
+          'SOLO CARTA · NO DESCUENTA PLAN. Cancela ${formatCents(cashToPay)} en caja al retirar.';
+    } else if (effectiveHasPlan && extraCashOnly <= 0) {
       contextualIcon = Icons.verified_rounded;
       contextualBg = b.successContainer.withValues(alpha: 0.72);
       contextualFg = b.onSuccessContainer;
       contextualRule =
-          'Presenta este QR en caja para descontar 1 almuerzo de tu plan.';
+          '1 Almuerzo (Cubierto por Plan). Presenta este QR en caja.';
     } else if (effectiveHasPlan && extraCashOnly > 0) {
       contextualIcon = Icons.payments_outlined;
       contextualBg = colors.primaryContainer.withValues(alpha: 0.65);
       contextualFg = colors.onPrimaryContainer;
       contextualRule =
-          'Presenta este QR en caja para descontar 1 almuerzo de tu plan y pagar ${formatCents(extraCashOnly)} adicionales.';
+          '1 Almuerzo (Cubierto por Plan) · Saldo a pagar en caja: ${formatCents(extraCashOnly)}.';
     } else {
       contextualIcon = Icons.payments_outlined;
       contextualBg = colors.primaryContainer.withValues(alpha: 0.65);
@@ -154,21 +245,34 @@ class _OrderStatusSheetState extends ConsumerState<OrderStatusSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   SocialBadge(
-                    label: 'Orden #${order.orderNumber}',
+                    label: isSoloCarta
+                        ? 'Orden a la Carta #${order.orderNumber}'
+                        : 'Orden #${order.orderNumber}',
                     background: colors.primary,
                     foreground: colors.onPrimary,
                   ),
-                  const Spacer(),
+                  if (isSoloCarta)
+                    SocialBadge(
+                      label: 'SOLO CARTA · NO DESCUENTA PLAN',
+                      background: colors.secondaryContainer,
+                      foreground: colors.onSecondaryContainer,
+                    ),
                   SocialBadge(
-                    label: expired
-                        ? 'Vencida'
-                        : (countdown == null ? 'Activa' : 'Vence en $countdown'),
+                    label: countdown == null
+                        ? (deadlineLabel != null
+                            ? 'Vence $deadlineLabel'
+                            : 'Activa')
+                        : 'Vence en $countdown',
                     icon: Icons.schedule_rounded,
                     background: colors.surface,
-                    foreground: expired ? b.danger : colors.primary,
+                    foreground: colors.primary,
                   ),
                 ],
               ),
@@ -211,7 +315,17 @@ class _OrderStatusSheetState extends ConsumerState<OrderStatusSheet> {
                         label: 'Segundo',
                         value: order.main!,
                       ),
-                    if ((order.soup == null || order.soup!.trim().isEmpty) &&
+                    if (order.cartaItems.isNotEmpty)
+                      _SummaryRow(
+                        icon: Icons.restaurant_menu_rounded,
+                        label: isSoloCarta ? 'Ítems a la carta' : 'Carta / Extras',
+                        value: order.cartaItems
+                            .map((c) => c.cantidad > 1
+                                ? '${c.cantidad}x ${c.nombre}'
+                                : c.nombre)
+                            .join(', '),
+                      )
+                    else if ((order.soup == null || order.soup!.trim().isEmpty) &&
                         (order.main == null || order.main!.trim().isEmpty) &&
                         order.detail.trim().isNotEmpty)
                       _SummaryRow(
@@ -233,21 +347,37 @@ class _OrderStatusSheetState extends ConsumerState<OrderStatusSheet> {
                       _SummaryRow(
                         icon: Icons.access_time_rounded,
                         label: 'Hora estimada',
-                        value: order.estimatedArrivalLabel!,
+                        value: deadlineLabel != null &&
+                                deadlineLabel != order.estimatedArrivalLabel
+                            ? '${order.estimatedArrivalLabel!} · Límite $deadlineLabel'
+                            : order.estimatedArrivalLabel!,
                       ),
-                    _SummaryRow(
-                      icon: effectiveHasPlan
-                          ? Icons.confirmation_number_outlined
-                          : Icons.payments_outlined,
-                      label: effectiveHasPlan ? 'Cobro en caja' : 'Total en caja',
-                      value: effectiveHasPlan
-                          ? (extraCashOnly > 0
-                              ? '1 almuerzo del plan + ${formatCents(extraCashOnly)}'
-                              : '1 almuerzo del plan')
-                          : formatCents(cashToPay),
-                      highlightValue: true,
-                      isLast: true,
-                    ),
+                    if (effectiveHasPlan) ...[
+                      _SummaryRow(
+                        icon: Icons.confirmation_number_outlined,
+                        label: 'Plan',
+                        value: '1 Almuerzo (Cubierto por Plan)',
+                        highlightValue: extraCashOnly <= 0,
+                        isLast: extraCashOnly <= 0,
+                      ),
+                      if (extraCashOnly > 0)
+                        _SummaryRow(
+                          icon: Icons.payments_outlined,
+                          label: 'Saldo a pagar en caja',
+                          value: formatCents(extraCashOnly),
+                          highlightValue: true,
+                          isLast: true,
+                        ),
+                    ] else
+                      _SummaryRow(
+                        icon: Icons.payments_outlined,
+                        label: isSoloCarta
+                            ? 'Saldo a pagar (Solo Carta)'
+                            : 'Total en caja',
+                        value: formatCents(cashToPay),
+                        highlightValue: true,
+                        isLast: true,
+                      ),
                   ],
                 ),
               ),
@@ -307,7 +437,7 @@ class _OrderStatusSheetState extends ConsumerState<OrderStatusSheet> {
             color: contextualBg,
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: (order.hasPlan && order.cashToCollectCents <= 0
+              color: (effectiveHasPlan && cashToPay <= 0
                       ? b.success
                       : colors.primary)
                   .withValues(alpha: 0.28),

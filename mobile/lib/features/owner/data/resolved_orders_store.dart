@@ -151,7 +151,7 @@ class ResolvedOrdersStore {
 
   static bool isOpenOrderStatus(String estado) {
     final upper = estado.trim().toUpperCase();
-    return upper == 'EN_CAMINO' || upper == 'PENDIENTE';
+    return upper == 'EN_CAMINO';
   }
 
   static final RegExp _orderNumberRegex = RegExp(r'#(\d+)');
@@ -228,6 +228,7 @@ class ResolvedOrdersStore {
     return [
       for (final o in orders)
         if (isOpenOrderStatus(o.estado) &&
+            !o.estaExpiradoLocalmente &&
             !isMarkedResolved(id: o.id, number: o.number) &&
             !isOrderCoveredInMovements(o, movements))
           o,
@@ -241,7 +242,7 @@ class ResolvedOrdersStore {
     await ensureLoaded();
     final remaining = <OwnerOrder>[];
     for (final o in orders) {
-      if (!isOpenOrderStatus(o.estado)) continue;
+      if (!isOpenOrderStatus(o.estado) || o.estaExpiradoLocalmente) continue;
       if (isMarkedResolved(id: o.id, number: o.number)) continue;
       if (isOrderCoveredInMovements(o, movements)) {
         await markResolved(id: o.id, number: o.number);

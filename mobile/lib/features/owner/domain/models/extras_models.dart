@@ -34,6 +34,10 @@ class OwnerOrder {
     this.offers = const [],
     this.hasPlanLineInQuote = false,
     this.quoteBalanceToCollectCents,
+    this.hasAlmuerzo = true,
+    this.venceEn,
+    this.cotizacion,
+    this.cartaItems = const [],
   });
 
   /// Orden híbrida: cupos de plan usados y saldo a cobrar en caja.
@@ -45,6 +49,10 @@ class OwnerOrder {
   final List<String> offers;
   final bool hasPlanLineInQuote;
   final int? quoteBalanceToCollectCents;
+  final bool hasAlmuerzo;
+  final DateTime? venceEn;
+  final OrderQuote? cotizacion;
+  final List<OrderQuoteLine> cartaItems;
 
   final String? id;
   final String? restaurantId;
@@ -74,24 +82,48 @@ class OwnerOrder {
   bool get hasFlashOffer =>
       (offerId != null && offerId!.trim().isNotEmpty) || offers.isNotEmpty;
 
-  /// Flujo Plan prepagado (cotización con fuente `PLAN` sin oferta).
+  /// Pedido puramente de carta fija (`almuerzo == null` y con `cartaItems`).
+  bool get esSoloCarta =>
+      !hasAlmuerzo && (cartaItems.isNotEmpty || cashItems.isNotEmpty);
+
+  /// Verdadero cuando alguna línea activa de la cotización proviene de `PLAN`.
+  bool get usaPlan =>
+      cotizacion?.lineas.any((l) => l.fuente == 'PLAN' && l.omitida == null) ??
+      hasPlanLineInQuote;
+
+  /// Verdadero si el pedido expiró en backend (`EXPIRADA`) o ya superó `venceEn`.
+  bool get estaExpiradoLocalmente =>
+      estado.trim().toUpperCase() == 'EXPIRADA' ||
+      (venceEn != null && DateTime.now().toUtc().isAfter(venceEn!.toUtc()));
+
+  /// Flujo Plan prepagado (cotización con fuente `PLAN`, sin oferta y nunca solo carta).
   bool get isPlanFlow =>
-      !hasFlashOffer && (hasPlanLineInQuote || paidByPlan);
+      !esSoloCarta &&
+      !hasFlashOffer &&
+      (usaPlan || (cotizacion == null && paidByPlan));
+
+  /// Saldo real a cobrar en caja leído exclusivamente desde `cotizacion` cuando existe.
+  int get montoAPagarCentavos {
+    if (cotizacion != null) {
+      return cotizacion!.saldoPorCobrarCentavos;
+    }
+    return quoteBalanceToCollectCents ??
+        (paidByPlan
+            ? cashToCollectCents
+            : (totalCents ?? (amount * 100).round()));
+  }
 
   /// Saldo pendiente real a cobrar en caja.
-  int get effectiveBalanceToCollectCents =>
-      quoteBalanceToCollectCents ?? effectiveTotalCents;
+  int get effectiveBalanceToCollectCents => montoAPagarCentavos;
 
-  /// Con plan solo se cobra el saldo de carta / extras (`cashToCollectCents`).
-  int get effectiveTotalCents => paidByPlan
-      ? cashToCollectCents
-      : (quoteBalanceToCollectCents ?? totalCents ?? (amount * 100).round());
+  /// Con plan solo se cobra el saldo de carta / extras (`cotizacion.saldoPorCobrarCentavos`).
+  int get effectiveTotalCents => montoAPagarCentavos;
 
   /// `BCD-ORD-42`: lo que lee el escáner de Caja.
   String get qrCode => 'BCD-ORD-$number';
 
-  /// Se puede entregar: en efectivo se cobra al entregar; con plan, solo si ya se validó.
-  bool get canDeliver => !paidByPlan || validated;
+  /// Se puede entregar: solo-carta/efectivo se cobra al entregar; con plan, solo si ya se validó.
+  bool get canDeliver => esSoloCarta || !paidByPlan || validated;
 }
 
 /// Conflicto `409 SALDO_CAMBIO` al canjear una preorden cuyo saldo recalculado

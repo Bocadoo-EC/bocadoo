@@ -14,6 +14,7 @@ import '../../../core/network/api_client.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/session/session_notifier.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/order_expiration_watcher.dart';
 import '../../customer/presentation/widgets/menu_carta_sync.dart';
 import '../../customer/presentation/widgets/restaurant_status_sync.dart';
 import '../../group_orders/presentation/group_order_simulation_provider.dart';
@@ -117,10 +118,22 @@ final activeOrdersProvider = FutureProvider.autoDispose<List<OwnerOrder>>((
       .read(ownerOrdersRepositoryProvider)
       .getActiveOrders(rid);
   final movements = ref.watch(cajaMovementsProvider).items;
-  return ResolvedOrdersStore.instance.filterAndReconcileOrders(
+  final reconciled = await ResolvedOrdersStore.instance.filterAndReconcileOrders(
     orders,
     movements: movements,
   );
+  return [
+    for (final o in reconciled)
+      if (o.estado.trim().toUpperCase() == 'EN_CAMINO' && !o.estaExpiradoLocalmente)
+        o,
+  ];
+});
+
+/// Alias reactivo para pedidos vigentes en Caja (`estado == 'EN_CAMINO' && !estaExpiradoLocalmente`).
+final cajaPedidosProvider = Provider.autoDispose<AsyncValue<List<OwnerOrder>>>((
+  ref,
+) {
+  return ref.watch(activeOrdersProvider);
 });
 
 /// Mesas con amigos por cobrar (banner de Caja / Pedidos en camino).
@@ -673,7 +686,15 @@ class CajaLiveSyncState {
   final List<PendingPaymentItem> pendingPayments;
   final bool hasLoadedOnce;
 
-  int get totalEnCamino => enCaminoOrders.length + activeTables.length;
+  int get totalEnCamino =>
+      enCaminoOrders
+          .where(
+            (o) =>
+                ResolvedOrdersStore.isOpenOrderStatus(o.estado) &&
+                !o.estaExpiradoLocalmente,
+          )
+          .length +
+      activeTables.length;
 
   CajaLiveSyncState copyWith({
     List<OwnerOrder>? enCaminoOrders,
@@ -701,6 +722,7 @@ class CajaLiveSyncNotifier extends Notifier<CajaLiveSyncState> {
   bool _hasSeededSeenIds = false;
   bool _inFlight = false;
   bool _disposed = false;
+  OrderExpirationWatcher? _expirationWatcher;
 
   @override
   CajaLiveSyncState build() {
@@ -711,8 +733,40 @@ class CajaLiveSyncNotifier extends Notifier<CajaLiveSyncState> {
     _hasSeededSeenIds = false;
     _inFlight = false;
     _disposed = false;
-    ref.onDispose(() => _disposed = true);
+    _expirationWatcher?.dispose();
+    _expirationWatcher = OrderExpirationWatcher(
+      onLocalTick: pruneExpiredLocally,
+      onRemoteSync: () => syncNow(includeMovements: false),
+    );
+    try {
+      _expirationWatcher?.start();
+    } catch (_) {
+      // Pruebas unitarias sin WidgetsBinding inicializado.
+    }
+    ref.onDispose(() {
+      _disposed = true;
+      _expirationWatcher?.dispose();
+      _expirationWatcher = null;
+    });
     return const CajaLiveSyncState();
+  }
+
+  /// Poda inmediatamente las órdenes locales que vencieron por `venceEn` o
+  /// cambiaron fuera de `EN_CAMINO`, actualizando el contador `X en camino`.
+  bool pruneExpiredLocally() {
+    if (_disposed) return false;
+    final current = state.enCaminoOrders;
+    final active = [
+      for (final o in current)
+        if (ResolvedOrdersStore.isOpenOrderStatus(o.estado) &&
+            !o.estaExpiradoLocalmente)
+          o,
+    ];
+    if (active.length == current.length) return false;
+    state = state.copyWith(enCaminoOrders: active);
+    ref.invalidate(activeOrdersProvider);
+    ref.invalidate(ordersOnTheWayProvider);
+    return true;
   }
 
   static String _tableSignature(PendingTable t) {
@@ -921,6 +975,7 @@ class CajaLiveSyncNotifier extends Notifier<CajaLiveSyncState> {
         ref.invalidate(pendingTablesProvider);
       }
       if (hadTableChange || hadOrderChange) {
+        ref.invalidate(activeOrdersProvider);
         ref.invalidate(ordersOnTheWayProvider);
       }
       return newAlerts;
@@ -1305,7 +1360,7 @@ class OwnerController extends Notifier<OwnerState> {
             .verifyOrderQrCode(rawPayload, ref.read(ownerRestaurantIdProvider));
         if (orderCheck.isValid &&
             orderCheck.order != null &&
-            !orderCheck.order!.paidByPlan) {
+            (orderCheck.order!.esSoloCarta || !orderCheck.order!.paidByPlan)) {
           state = OwnerRedirect(
             '/owner/pedidos?cobrar=${orderCheck.order!.number}',
           );
