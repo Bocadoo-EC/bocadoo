@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -41,19 +42,49 @@ void main() {
   );
 }
 
-class BocadooApp extends ConsumerWidget {
+class BocadooApp extends ConsumerStatefulWidget {
   const BocadooApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<BocadooApp> createState() => _BocadooAppState();
+}
+
+class _BocadooAppState extends ConsumerState<BocadooApp>
+    with WidgetsBindingObserver {
+  int _dynamicColorRevision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      setState(() => _dynamicColorRevision++);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);
-    return MaterialApp.router(
-      title: 'Bocadoo',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
-      themeMode: themeMode,
-      routerConfig: appRouter,
+    return DynamicColorBuilder(
+      key: ValueKey(_dynamicColorRevision),
+      builder: (lightDynamic, darkDynamic) => MaterialApp.router(
+        title: 'Bocadoo',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.lightThemeFor(lightDynamic),
+        darkTheme: AppTheme.darkThemeFor(darkDynamic),
+        themeMode: themeMode,
+        routerConfig: appRouter,
+      ),
     );
   }
 }

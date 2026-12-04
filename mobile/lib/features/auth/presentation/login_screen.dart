@@ -186,6 +186,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
               const Center(child: BocadooLogo.wordmark(size: 40)),
 
+              const SizedBox(height: 12),
+
+              Center(
+                child: Chip(
+                  avatar: Icon(
+                    Icons.palette_outlined,
+                    size: 18,
+                    color: cs.onPrimaryContainer,
+                  ),
+                  label: const Text('Material You'),
+                  labelStyle: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: cs.onPrimaryContainer,
+                  ),
+                  backgroundColor: cs.primaryContainer,
+                  side: BorderSide(color: cs.outlineVariant),
+                ),
+              ),
+
               const SizedBox(height: 20),
 
               Center(
@@ -536,7 +555,7 @@ class _Tab extends StatelessWidget {
               Icon(
                 icon,
                 size: 18,
-                color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+                color: selected ? cs.onPrimary : cs.onSecondaryContainer,
               ),
               const SizedBox(width: 8),
               Text(
@@ -544,7 +563,7 @@ class _Tab extends StatelessWidget {
                 style: TextStyle(
                   fontWeight: FontWeight.w700,
                   fontSize: 15,
-                  color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+                  color: selected ? cs.onPrimary : cs.onSecondaryContainer,
                 ),
               ),
             ],

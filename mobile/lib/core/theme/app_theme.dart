@@ -199,6 +199,25 @@ class BocadooColors extends ThemeExtension<BocadooColors> {
     heroGradient: AppColors.darkHeroGradient,
   );
 
+  /// Adapta los tokens de superficie y error al esquema Material efectivo.
+  /// Los tokens operativos (QR, estados, éxito y wallet) conservan su contraste
+  /// controlado por Bocadoo.
+  static BocadooColors fromColorScheme(
+    ColorScheme colorScheme,
+    BocadooColors fallback,
+  ) {
+    return fallback.copyWith(
+      danger: colorScheme.error,
+      dangerForeground: colorScheme.onError,
+      dangerContainer: colorScheme.errorContainer,
+      onDangerContainer: colorScheme.onErrorContainer,
+      surfaceNav: colorScheme.surface,
+      footerBg: colorScheme.primaryContainer,
+      footerAccent: colorScheme.onPrimaryContainer,
+      inputBg: colorScheme.surface,
+    );
+  }
+
   @override
   ThemeExtension<BocadooColors> copyWith({
     Color? success,
@@ -370,8 +389,10 @@ class AppTheme {
     );
   }
 
-  static ThemeData get lightTheme {
-    final colorScheme = const ColorScheme.light(
+  static ThemeData get lightTheme => lightThemeFor();
+
+  static ThemeData lightThemeFor([ColorScheme? dynamicColorScheme]) {
+    final colorScheme = dynamicColorScheme ?? const ColorScheme.light(
       primary: AppColors.lightPrimary,
       onPrimary: AppColors.lightOnPrimary,
       primaryContainer: AppColors.lightPrimaryContainer,
@@ -395,34 +416,36 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: AppColors.lightBackground,
+      scaffoldBackgroundColor: colorScheme.surface,
       textTheme: _buildTextTheme(baseTextTheme, colorScheme),
       fontFamily: GoogleFonts.outfit().fontFamily,
-      extensions: const [BocadooColors.light],
+      extensions: [
+        BocadooColors.fromColorScheme(colorScheme, BocadooColors.light),
+      ],
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: false,
         scrolledUnderElevation: 0,
-        iconTheme: const IconThemeData(color: AppColors.lightForeground),
+        iconTheme: IconThemeData(color: colorScheme.onSurface),
         titleTextStyle: GoogleFonts.outfit(
-          color: AppColors.lightForeground,
+          color: colorScheme.onSurface,
           fontSize: 20,
           fontWeight: FontWeight.w700,
         ),
       ),
       cardTheme: CardThemeData(
-        color: AppColors.lightSurface,
+        color: colorScheme.surface,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(cardRadius),
-          side: const BorderSide(color: AppColors.lightBorder, width: 1),
+          side: BorderSide(color: colorScheme.outlineVariant, width: 1),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.lightPrimary,
-          foregroundColor: AppColors.lightOnPrimary,
+          backgroundColor: colorScheme.primary,
+          foregroundColor: colorScheme.onPrimary,
           elevation: 0,
           minimumSize: const Size.fromHeight(56),
           shape: RoundedRectangleBorder(
@@ -436,8 +459,8 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.lightPrimary,
-          side: const BorderSide(color: AppColors.lightBorder, width: 1.5),
+          foregroundColor: colorScheme.primary,
+          side: BorderSide(color: colorScheme.outlineVariant, width: 1.5),
           minimumSize: const Size.fromHeight(56),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(buttonRadius),
@@ -450,33 +473,35 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.lightInputBg,
+        fillColor: colorScheme.surface,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 20,
           vertical: 16,
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(inputRadius),
-          borderSide: const BorderSide(color: AppColors.lightOutline),
+          borderSide: BorderSide(color: colorScheme.outline),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(inputRadius),
-          borderSide: const BorderSide(color: AppColors.lightBorder),
+          borderSide: BorderSide(color: colorScheme.outlineVariant),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(inputRadius),
-          borderSide: const BorderSide(color: AppColors.lightPrimary, width: 2),
+          borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(inputRadius),
-          borderSide: const BorderSide(color: AppColors.lightDanger),
+          borderSide: BorderSide(color: colorScheme.error),
         ),
       ),
     );
   }
 
-  static ThemeData get darkTheme {
-    final colorScheme = const ColorScheme.dark(
+  static ThemeData get darkTheme => darkThemeFor();
+
+  static ThemeData darkThemeFor([ColorScheme? dynamicColorScheme]) {
+    final colorScheme = dynamicColorScheme ?? const ColorScheme.dark(
       primary: AppColors.darkPrimary,
       onPrimary: AppColors.darkOnPrimary,
       primaryContainer: AppColors.darkPrimaryContainer,
@@ -500,34 +525,36 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: AppColors.darkBackground,
+      scaffoldBackgroundColor: colorScheme.surface,
       textTheme: _buildTextTheme(baseTextTheme, colorScheme),
       fontFamily: GoogleFonts.outfit().fontFamily,
-      extensions: const [BocadooColors.dark],
+      extensions: [
+        BocadooColors.fromColorScheme(colorScheme, BocadooColors.dark),
+      ],
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: false,
         scrolledUnderElevation: 0,
-        iconTheme: const IconThemeData(color: AppColors.darkForeground),
+        iconTheme: IconThemeData(color: colorScheme.onSurface),
         titleTextStyle: GoogleFonts.outfit(
-          color: AppColors.darkForeground,
+          color: colorScheme.onSurface,
           fontSize: 20,
           fontWeight: FontWeight.w700,
         ),
       ),
       cardTheme: CardThemeData(
-        color: AppColors.darkSurface,
+        color: colorScheme.surface,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(cardRadius),
-          side: const BorderSide(color: AppColors.darkBorder, width: 1),
+          side: BorderSide(color: colorScheme.outlineVariant, width: 1),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.darkPrimary,
-          foregroundColor: AppColors.darkOnPrimary,
+          backgroundColor: colorScheme.primary,
+          foregroundColor: colorScheme.onPrimary,
           elevation: 0,
           minimumSize: const Size.fromHeight(56),
           shape: RoundedRectangleBorder(
@@ -541,8 +568,8 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.darkPrimary,
-          side: const BorderSide(color: AppColors.darkBorder, width: 1.5),
+          foregroundColor: colorScheme.primary,
+          side: BorderSide(color: colorScheme.outlineVariant, width: 1.5),
           minimumSize: const Size.fromHeight(56),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(buttonRadius),
@@ -555,26 +582,26 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.darkInputBg,
+        fillColor: colorScheme.surface,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 20,
           vertical: 16,
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(inputRadius),
-          borderSide: const BorderSide(color: AppColors.darkOutline),
+          borderSide: BorderSide(color: colorScheme.outline),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(inputRadius),
-          borderSide: const BorderSide(color: AppColors.darkBorder),
+          borderSide: BorderSide(color: colorScheme.outlineVariant),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(inputRadius),
-          borderSide: const BorderSide(color: AppColors.darkPrimary, width: 2),
+          borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(inputRadius),
-          borderSide: const BorderSide(color: AppColors.darkDanger),
+          borderSide: BorderSide(color: colorScheme.error),
         ),
       ),
     );
