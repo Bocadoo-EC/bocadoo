@@ -2733,7 +2733,6 @@ class ApiOwnerRepository
       final PosCategory cat = switch (categoria) {
         'A_LA_CARTA' => PosCategory.carta,
         'BEBIDA' => PosCategory.bebidas,
-        _ when seccion == 'JUGO' || seccion == 'BEBIDA' => PosCategory.bebidas,
         _ =>
           (etiquetas.contains('desayuno') ||
                   nombre.toLowerCase().contains('desayuno'))
@@ -5904,7 +5903,8 @@ class ApiOwnerRepository
         restaurant: true,
       ),
     );
-    return list.whereType<Map>().map((raw) {
+    final mapped = <CatalogDish>[];
+    for (final raw in list.whereType<Map>()) {
       final categoria = (raw['categoria'] ?? '').toString().toUpperCase();
       final seccion = (raw['seccion'] ?? '').toString().toUpperCase();
       final rawName = (raw['nombre'] ?? '').toString().trim();
@@ -5919,6 +5919,11 @@ class ApiOwnerRepository
           _dishSectionByLowerName[rawName.toLowerCase()] = mappedSection;
         }
       }
+      // Separación estricta: las bebidas comerciales con precio propio
+      // (`categoria == 'BEBIDA'`) pertenecen únicamente a "Carta y Bebidas" y
+      // nunca deben mezclarse en el catálogo del menú ejecutivo ("Almuerzo de hoy").
+      if (categoria == 'BEBIDA') continue;
+
       final tags = raw['etiquetas'] is List
           ? (raw['etiquetas'] as List)
                 .map((e) => e.toString().toLowerCase())
@@ -5931,10 +5936,13 @@ class ApiOwnerRepository
           seccion == 'ADICIONAL' ||
           tags.contains('desayuno')) {
         kind = DishKind.desayuno;
+      } else if (categoria == 'ALMUERZO' &&
+          (seccion == 'JUGO' || seccion == 'BEBIDA')) {
+        kind = DishKind.bebida;
       } else {
         kind = switch (seccion) {
           'SOPA' => DishKind.sopa,
-          'JUGO' => DishKind.bebida,
+          'JUGO' || 'BEBIDA' => DishKind.bebida,
           'POSTRE' => DishKind.postre,
           _ => DishKind.segundo,
         };
@@ -5954,18 +5962,21 @@ class ApiOwnerRepository
           bCat = BreakfastCategory.combo;
         }
       }
-      return CatalogDish(
-        id: (raw['id'] ?? '').toString(),
-        name: (raw['nombre'] ?? '').toString(),
-        kind: kind,
-        price: priceCents != null ? Money.fromCents(priceCents) : null,
-        description: desc != null && desc.trim().isNotEmpty ? desc : '',
-        archived: raw['activo'] == false,
-        soldOut: raw['agotado'] == true,
-        veggie: isVeggie,
-        breakfastCategory: bCat,
+      mapped.add(
+        CatalogDish(
+          id: (raw['id'] ?? '').toString(),
+          name: (raw['nombre'] ?? '').toString(),
+          kind: kind,
+          price: priceCents != null ? Money.fromCents(priceCents) : null,
+          description: desc != null && desc.trim().isNotEmpty ? desc : '',
+          archived: raw['activo'] == false,
+          soldOut: raw['agotado'] == true,
+          veggie: isVeggie,
+          breakfastCategory: bCat,
+        ),
       );
-    }).toList();
+    }
+    return mapped;
   }
 
   @override
@@ -6888,6 +6899,7 @@ class ApiOwnerRepository
     int? seats,
     int? singleLunchPriceCents,
     int? takeawaySurchargeCents,
+    String? logoUrl,
   }) async {
     _lastError = null;
     _lastFieldErrors = const {};
@@ -6921,6 +6933,7 @@ class ApiOwnerRepository
         'zonaId': ?knownZoneId,
         'latitud': ?roundedLat,
         'longitud': ?roundedLng,
+        if (logoUrl != null) 'logoUrl': logoUrl.trim().isEmpty ? null : logoUrl.trim(),
       };
       if (body.isEmpty) return true;
 
@@ -6963,10 +6976,29 @@ class ApiOwnerRepository
     try {
       final prefs = await SharedPreferences.getInstance();
       final key = _logoPrefKey(restaurantId);
-      if (bytes == null || bytes.isEmpty) {
+      final encoded = (bytes == null || bytes.isEmpty)
+          ? null
+          : base64Encode(bytes);
+      if (encoded == null) {
         await prefs.remove(key);
       } else {
-        await prefs.setString(key, base64Encode(bytes));
+        await prefs.setString(key, encoded);
+      }
+      try {
+        await guard(
+          () => _api.send<Map<String, dynamic>>(
+            'PATCH',
+            '${ApiConfig.v1}/restaurante',
+            restaurant: true,
+            body: {
+              'logoUrl': encoded == null
+                  ? null
+                  : 'data:image/jpeg;base64,$encoded',
+            },
+          ),
+        );
+      } catch (_) {
+        // Si el backend rechaza data-URI en logoUrl, se conserva el logo local.
       }
       return true;
     } catch (_) {

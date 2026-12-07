@@ -91,10 +91,14 @@ class OwnerOrder {
       cotizacion?.lineas.any((l) => l.fuente == 'PLAN' && l.omitida == null) ??
       hasPlanLineInQuote;
 
-  /// Verdadero si el pedido expiró en backend (`EXPIRADA`) o ya superó `venceEn`.
+  /// Hora límite efectiva en UTC (`venceEn` o `horaLlegada`/`estimatedArrival`).
+  DateTime? get effectiveDeadlineUtc => (venceEn ?? estimatedArrival)?.toUtc();
+
+  /// Verdadero si el pedido expiró en backend (`EXPIRADA`) o ya superó `venceEn`/`horaLlegada`.
   bool get estaExpiradoLocalmente =>
       estado.trim().toUpperCase() == 'EXPIRADA' ||
-      (venceEn != null && DateTime.now().toUtc().isAfter(venceEn!.toUtc()));
+      (effectiveDeadlineUtc != null &&
+          DateTime.now().toUtc().isAfter(effectiveDeadlineUtc!));
 
   /// Flujo Plan prepagado (cotización con fuente `PLAN`, sin oferta y nunca solo carta).
   bool get isPlanFlow =>

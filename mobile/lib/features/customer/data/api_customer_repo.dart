@@ -149,42 +149,64 @@ class ApiCustomerRepository implements ICustomerRepository {
       );
 
       if (hasPerPlanRemaining) {
-        for (final plan in planes) {
+        final activePlans = planes
+            .where((p) => (_asInt(p['almuerzosRestantes']) ?? 0) > 0)
+            .toList();
+        final sourcePlans = activePlans.isNotEmpty ? activePlans : planes;
+        var sumRemaining = 0;
+        var sumTotals = 0;
+        DateTime? earliestExpiry;
+        int? minDaysLeft;
+        final primaryPlan = sourcePlans.first;
+        for (final plan in sourcePlans) {
           final passId = (plan['id'] ?? '').toString();
           if (passId.isNotEmpty && restId.isNotEmpty) {
             _restaurantByPassId[passId] = restId;
           }
-          final remaining = _asInt(plan['almuerzosRestantes']) ?? 0;
-          final rawTotal = _asInt(plan['almuerzosTotales']) ?? remaining;
-          final safeTotal = rawTotal >= remaining ? rawTotal : remaining;
-          final daysLeft = _asInt(plan['diasParaVencer']);
-          final expiresAt =
+          final rem = _asInt(plan['almuerzosRestantes']) ?? 0;
+          final rawTotal = _asInt(plan['almuerzosTotales']) ?? rem;
+          sumRemaining += rem;
+          sumTotals += rawTotal >= rem ? rawTotal : rem;
+          final dLeft = _asInt(plan['diasParaVencer']);
+          if (dLeft != null && (minDaysLeft == null || dLeft < minDaysLeft)) {
+            minDaysLeft = dLeft;
+          }
+          final exp =
               _parseEndOfDayEcuador(plan['venceEl']?.toString()) ??
-              DateTime.now().add(Duration(days: daysLeft ?? 0));
-
-          final status = _computePassStatus(
-            remaining: remaining,
-            daysLeft: daysLeft,
-            expiresAt: expiresAt,
-          );
-
-          passes.add(
-            CustomerPass(
-              id: passId,
-              userId: uid,
-              studentName: studentName,
-              planName: (plan['nombre'] ?? 'Plan de almuerzos').toString(),
-              totalLunches: safeTotal > 0 ? safeTotal : remaining,
-              remainingLunches: remaining,
-              expiresAt: expiresAt,
-              status: status,
-              restaurantId: restId,
-              restaurantName: restName,
-              avatarUrl: rest['logoUrl']?.toString(),
-              qrToken: resolvedQrToken,
-            ),
-          );
+              DateTime.now().add(Duration(days: dLeft ?? 0));
+          if (earliestExpiry == null || exp.isBefore(earliestExpiry)) {
+            earliestExpiry = exp;
+          }
         }
+        final remaining = sumRemaining;
+        final safeTotal = sumTotals >= remaining ? sumTotals : remaining;
+        final expiresAt =
+            earliestExpiry ??
+            DateTime.now().add(Duration(days: minDaysLeft ?? 0));
+        final status = _computePassStatus(
+          remaining: remaining,
+          daysLeft: minDaysLeft,
+          expiresAt: expiresAt,
+        );
+
+        passes.add(
+          CustomerPass(
+            id: (primaryPlan['id'] ?? '').toString(),
+            userId: uid,
+            studentName: studentName,
+            planName: sourcePlans.length > 1
+                ? 'Plan consolidado (${sourcePlans.length})'
+                : (primaryPlan['nombre'] ?? 'Plan de almuerzos').toString(),
+            totalLunches: safeTotal > 0 ? safeTotal : remaining,
+            remainingLunches: remaining,
+            expiresAt: expiresAt,
+            status: status,
+            restaurantId: restId,
+            restaurantName: restName,
+            avatarUrl: rest['logoUrl']?.toString(),
+            qrToken: resolvedQrToken,
+          ),
+        );
       } else {
         final first = planes.first;
         final passId = (first['id'] ?? '').toString();
@@ -533,6 +555,7 @@ class ApiCustomerRepository implements ICustomerRepository {
 
     final mapped = <Restaurant>[];
     for (final item in allRaw) {
+      if (_isQaTestRestaurant(item)) continue;
       final r = _mapCardToRestaurant(item, userPos);
       mapped.add(r);
     }
@@ -2041,9 +2064,35 @@ class ApiCustomerRepository implements ICustomerRepository {
     if (menuSoldOut) {
       _todayMenuAvailabilityByRest[id] = MenuAvailabilityState.agotadoTotal;
       _todayMenuPublishedByRest[id] = false;
+    } else if (json['menuHoyPublicado'] == true ||
+        (json['menuHoy'] is Map &&
+            (json['menuHoy'] as Map)['publicado'] == true)) {
+      _todayMenuAvailabilityByRest[id] = MenuAvailabilityState.disponible;
+      _todayMenuPublishedByRest[id] = true;
+    } else if (json['menuHoyPublicado'] == false) {
+      _todayMenuAvailabilityByRest[id] = MenuAvailabilityState.sinPublicar;
+      _todayMenuPublishedByRest[id] = false;
     }
     _restaurantCache[id] = mapped;
     return mapped;
+  }
+
+  /// Filtra registros generados por pruebas automatizadas de QA/CI.
+  static bool _isQaTestRestaurant(Map<String, dynamic> item) {
+    final name = (item['nombre'] ?? '').toString().trim().toLowerCase();
+    final desc = (item['descripcionCorta'] ?? item['descripcion'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (name.startsWith('filtro ') ||
+        name.startsWith('vitrina perfil') ||
+        name.startsWith('test ')) {
+      return true;
+    }
+    if (desc.contains('auditado por la api')) {
+      return true;
+    }
+    return false;
   }
 
   Restaurant _mapDetailToRestaurant(

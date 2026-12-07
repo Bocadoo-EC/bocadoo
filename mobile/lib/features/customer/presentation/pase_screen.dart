@@ -30,6 +30,7 @@ class PaseScreen extends ConsumerStatefulWidget {
 class _PaseScreenState extends ConsumerState<PaseScreen>
     with WidgetsBindingObserver {
   late final CustomerController _controller;
+  Timer? _countdownTicker;
   int _lastCelebrationTick = 0;
 
   @override
@@ -38,6 +39,11 @@ class _PaseScreenState extends ConsumerState<PaseScreen>
     WidgetsBinding.instance.addObserver(this);
     _controller = ref.read(customerControllerProvider);
     _lastCelebrationTick = _controller.state.redemptionCelebrationTick;
+    _countdownTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      _controller.checkLocalOrderExpirationNow();
+      setState(() {});
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _controller.onPaseVisibilityChanged(true);
@@ -49,7 +55,9 @@ class _PaseScreenState extends ConsumerState<PaseScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final resumed = state == AppLifecycleState.resumed;
     if (resumed) {
+      _controller.checkLocalOrderExpirationNow();
       _controller.onPaseVisibilityChanged(true, resumedFromBackground: true);
+      if (mounted) setState(() {});
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden ||
@@ -60,6 +68,7 @@ class _PaseScreenState extends ConsumerState<PaseScreen>
 
   @override
   void dispose() {
+    _countdownTicker?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _controller.onPaseVisibilityChanged(false);
     super.dispose();
@@ -492,6 +501,9 @@ class _WalletCardData {
     this.totalCents,
     this.availableLunches,
     this.scheduledTime,
+    this.countdownLabel,
+    this.isConfirmedOnTheWay = false,
+    this.onConfirmOnTheWay,
     this.extraCashCents = 0,
     this.qrData = '',
     this.hasActiveOrderQr = false,
@@ -518,6 +530,9 @@ class _WalletCardData {
   final int? totalCents;
   final int? availableLunches;
   final String? scheduledTime;
+  final String? countdownLabel;
+  final bool isConfirmedOnTheWay;
+  final VoidCallback? onConfirmOnTheWay;
   final int extraCashCents;
   final String qrData;
   final bool hasActiveOrderQr;
@@ -549,19 +564,79 @@ class _WalletDeck extends StatelessWidget {
     required this.showYellowDiscover,
   });
 
+  static String? _formatCountdown(DateTime? deadlineUtc) {
+    if (deadlineUtc == null) return null;
+    final left = deadlineUtc.toUtc().difference(DateTime.now().toUtc());
+    if (left.isNegative || left.inSeconds <= 0) return null;
+    final hours = left.inHours;
+    final mins = (left.inMinutes % 60).toString().padLeft(2, '0');
+    final secs = (left.inSeconds % 60).toString().padLeft(2, '0');
+    return hours > 0 ? 'Vence en $hours:$mins:$secs' : 'Vence en $mins:$secs';
+  }
+
+  static List<CustomerPass> _consolidatePassesByRestaurant(
+    List<CustomerPass> raw,
+  ) {
+    final byRest = <String, List<CustomerPass>>{};
+    for (final p in raw) {
+      byRest.putIfAbsent(p.restaurantId, () => <CustomerPass>[]).add(p);
+    }
+    final consolidated = <CustomerPass>[];
+    for (final list in byRest.values) {
+      if (list.length == 1) {
+        consolidated.add(list.first);
+        continue;
+      }
+      var sumRem = 0;
+      var sumTot = 0;
+      DateTime earliest = list.first.expiresAt;
+      String? qrToken;
+      for (final p in list) {
+        sumRem += p.remainingLunches;
+        sumTot += p.totalLunches;
+        if (p.expiresAt.isBefore(earliest)) earliest = p.expiresAt;
+        if ((qrToken == null || qrToken.isEmpty) &&
+            p.qrToken != null &&
+            p.qrToken!.isNotEmpty) {
+          qrToken = p.qrToken;
+        }
+      }
+      final first = list.first;
+      consolidated.add(
+        CustomerPass(
+          id: first.id,
+          userId: first.userId,
+          studentName: first.studentName,
+          studentCareer: first.studentCareer,
+          planName: 'Plan consolidado (${list.length})',
+          totalLunches: sumTot >= sumRem ? sumTot : sumRem,
+          remainingLunches: sumRem,
+          expiresAt: earliest,
+          status: first.status,
+          restaurantId: first.restaurantId,
+          restaurantName: first.restaurantName,
+          avatarUrl: first.avatarUrl,
+          qrToken: qrToken,
+        ),
+      );
+    }
+    return consolidated;
+  }
+
   List<_WalletCardData> _buildCards(BuildContext context) {
     final cards = <_WalletCardData>[];
     final order = state.activeOrder;
     final table = state.activeTable;
-    final frontPasses = activePasses.isNotEmpty
+    final rawFrontPasses = activePasses.isNotEmpty
         ? activePasses
         : state.passes
             .where((p) => p.remainingLunches > 0 && !p.isExpired)
             .toList();
+    final frontPasses = _consolidatePassesByRestaurant(rawFrontPasses);
 
     // 1. Preorden activa vigente (Solo Carta, con Plan, Híbrida u Oferta Flash).
     // Regla estricta: una orden solo carta (`esSoloCarta == true`) NUNCA se
-    // fusiona con un Plan Activo; vive como Tarjeta 2 diferenciada.
+    // fusiona con un Plan Activo; vive como Tarjeta 2 diferenciada (Azul Índigo).
     if (order != null && !order.isDelivered && !order.estaExpiradoLocalmente) {
       final isFlash = controller.isFlashOfferOrder(order);
       final isSoloCarta = order.esSoloCarta;
@@ -572,9 +647,14 @@ class _WalletDeck extends StatelessWidget {
       final cashToPayCents = order.montoAPagarCentavos;
       final orderType = isFlash
           ? BocadooOrderCardType.flashOffer
-          : (effectiveHasPlan
-              ? BocadooOrderCardType.preorderWithPlan
-              : BocadooOrderCardType.preorderWithoutPlan);
+          : (isSoloCarta
+              ? BocadooOrderCardType.soloCarta
+              : (effectiveHasPlan
+                  ? BocadooOrderCardType.preorderWithPlan
+                  : BocadooOrderCardType.preorderWithoutPlan));
+      final orderDeadlineUtc = controller.effectiveDeadlineUtcFor(order);
+      final orderKey = 'order:${order.orderNumber}';
+      final isConfirmed = state.confirmedOrderKeys.contains(orderKey);
       final shortCode = BocadooQrParser.toShortCode(
         order.qrPayload,
         restaurantId: order.restaurantId,
@@ -623,6 +703,11 @@ class _WalletDeck extends StatelessWidget {
               ? (matchingPass?.remainingLunches ?? order.planCreditsUsed)
               : null,
           scheduledTime: deadlineLabel,
+          countdownLabel: _formatCountdown(orderDeadlineUtc),
+          isConfirmedOnTheWay: isConfirmed,
+          onConfirmOnTheWay: isConfirmed
+              ? null
+              : () => controller.confirmOrderOnTheWay(orderKey),
           extraCashCents: effectiveHasPlan ? cashToPayCents : 0,
           extraPillLabelOverride: isSoloCarta
               ? cartaPreview
@@ -685,15 +770,30 @@ class _WalletDeck extends StatelessWidget {
             ? 'Mesa de ${simSession.hostName}'
             : table.restaurantName;
 
+        final tableTimeStr = simSession?.timeHhmm ?? table.time;
+        DateTime? tableDeadlineUtc;
+        if (RegExp(r'^\d{1,2}:\d{2}$').hasMatch(tableTimeStr.trim())) {
+          try {
+            tableDeadlineUtc = EcuadorTime.todayAtUtc(tableTimeStr.trim());
+          } catch (_) {}
+        }
+        final tableKey = 'table:${table.id}';
+        final tableConfirmed = state.confirmedOrderKeys.contains(tableKey);
+
         cards.add(
           _WalletCardData(
-            keyId: 'table:${table.id}',
+            keyId: tableKey,
             chipLabel: 'Mesa grupal',
             chipIcon: Icons.groups_rounded,
             title: title,
             orderType: BocadooOrderCardType.groupOrder,
             totalCents: controller.tableTotalCentsFor(table, state),
-            scheduledTime: simSession?.timeHhmm ?? table.time,
+            scheduledTime: tableTimeStr,
+            countdownLabel: _formatCountdown(tableDeadlineUtc),
+            isConfirmedOnTheWay: tableConfirmed,
+            onConfirmOnTheWay: tableConfirmed
+                ? null
+                : () => controller.confirmOrderOnTheWay(tableKey),
             qrData: qrData,
             hasActiveOrderQr:
                 isTableMenuPublished && !isMesaCollecting && qrData.isNotEmpty,
@@ -1186,22 +1286,39 @@ class _WalletCardStackState extends State<_WalletCardStack>
     _swipeAnim.forward(from: 0);
   }
 
-  List<Color> _gradientForDepth(int depth) => switch (depth) {
-        0 => const [Color(0xFFBFBBF5), Color(0xFF7B2CBF)],
-        1 => const [Color(0xFF9E82DC), Color(0xFF61209E)],
-        2 => const [Color(0xFF7C5BC2), Color(0xFF4A148C)],
-        _ => const [Color(0xFF6342A8), Color(0xFF380D6E)],
-      };
+  List<Color> _gradientForCard(
+    BocadooOrderCardType type,
+    int depth,
+    BocadooColors b,
+  ) {
+    final base = switch (type) {
+      BocadooOrderCardType.preorderWithPlan => b.cardPlanGradient,
+      BocadooOrderCardType.preorderWithoutPlan => b.cardPreorderGradient,
+      BocadooOrderCardType.groupOrder => b.cardGroupGradient,
+      BocadooOrderCardType.soloCarta => b.cardSoloCartaGradient,
+      BocadooOrderCardType.flashOffer => b.cardFlashGradient,
+    };
+    if (depth == 0) return base;
+    final factor = (0.14 * depth).clamp(0.0, 0.36);
+    return [
+      Color.lerp(base[0], Colors.black, factor) ?? base[0],
+      Color.lerp(base[1], Colors.black, factor) ?? base[1],
+    ];
+  }
 
-  List<BoxShadow> _shadowForDepth(int depth) => [
+  List<BoxShadow> _shadowForCard(
+    Color accent,
+    int depth,
+    ColorScheme colors,
+  ) => [
         BoxShadow(
-          color: const Color(0xFF1F063D).withValues(alpha: depth == 0 ? 0.28 : 0.18),
+          color: colors.shadow.withValues(alpha: depth == 0 ? 0.24 : 0.14),
           blurRadius: depth == 0 ? 22 : 10,
           offset: Offset(0, depth == 0 ? -4 : -2),
         ),
         if (depth == 0)
           BoxShadow(
-            color: const Color(0xFF7B2CBF).withValues(alpha: 0.24),
+            color: accent.withValues(alpha: 0.24),
             blurRadius: 20,
             offset: const Offset(0, 10),
           ),
@@ -1210,6 +1327,7 @@ class _WalletCardStackState extends State<_WalletCardStack>
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
+    final b = context.bocadooColors;
     final byKey = {for (final c in widget.cards) c.keyId: c};
     final orderedCards = [
       for (final k in _orderedKeys)
@@ -1245,6 +1363,9 @@ class _WalletCardStackState extends State<_WalletCardStack>
                       totalCents: card.totalCents,
                       availableLunches: card.availableLunches,
                       scheduledTime: card.scheduledTime,
+                      countdownLabel: card.countdownLabel,
+                      isConfirmedOnTheWay: card.isConfirmedOnTheWay,
+                      onConfirmOnTheWay: isFront ? card.onConfirmOnTheWay : null,
                       extraCashCents: card.extraCashCents,
                       qrPayload: card.qrData,
                       hasActiveOrderQr: card.hasActiveOrderQr,
@@ -1256,8 +1377,12 @@ class _WalletCardStackState extends State<_WalletCardStack>
                       extraPillLabelOverride: card.extraPillLabelOverride,
                       dormantQrIcon: card.dormantQrIcon,
                       actionLabel: card.actionLabel,
-                      gradientColors: _gradientForDepth(depth),
-                      boxShadow: _shadowForDepth(depth),
+                      gradientColors: _gradientForCard(card.orderType, depth, b),
+                      boxShadow: _shadowForCard(
+                        _gradientForCard(card.orderType, depth, b).last,
+                        depth,
+                        colors,
+                      ),
                       onTapQr: isFront && card.hasActiveOrderQr
                           ? () => _showZoomedQr(
                                 context,
@@ -1995,7 +2120,7 @@ class _ExpiredOrderBanner extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Orden Expirada · #${order.orderNumber}',
+                  'Orden Expirada / Cancelada · #${order.orderNumber}',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w800,

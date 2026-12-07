@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../../../core/theme/app_theme.dart';
 import '../customer_widgets.dart' show formatCents;
 
 /// Tipo de orden mostrado en la tarjeta principal de Mi Pase.
@@ -10,10 +11,11 @@ enum BocadooOrderCardType {
   preorderWithoutPlan,
   preorderWithPlan,
   groupOrder,
+  soloCarta,
   flashOffer,
 }
 
-/// Tarjeta principal de orden/preorden/plan con estética degradada morada,
+/// Tarjeta principal de orden/preorden/plan con estética degradada,
 /// marca de agua del logo, métrica dinámica, hora confirmada y marco QR.
 class BocadooOrderCard extends StatelessWidget {
   const BocadooOrderCard({
@@ -23,6 +25,9 @@ class BocadooOrderCard extends StatelessWidget {
     this.totalCents,
     this.availableLunches,
     this.scheduledTime,
+    this.countdownLabel,
+    this.isConfirmedOnTheWay = false,
+    this.onConfirmOnTheWay,
     this.extraCashCents = 0,
     this.qrPayload,
     this.hasActiveOrderQr = false,
@@ -46,6 +51,9 @@ class BocadooOrderCard extends StatelessWidget {
   final int? totalCents;
   final int? availableLunches;
   final String? scheduledTime;
+  final String? countdownLabel;
+  final bool isConfirmedOnTheWay;
+  final VoidCallback? onConfirmOnTheWay;
   final int extraCashCents;
   final String? qrPayload;
   final bool hasActiveOrderQr;
@@ -81,12 +89,17 @@ class BocadooOrderCard extends StatelessWidget {
     final hasExtraPill =
         extraPillLabelOverride != null && extraPillLabelOverride!.trim().isNotEmpty;
 
+    final b = context.bocadooColors;
+    final defaultGradient = switch (orderType) {
+      BocadooOrderCardType.preorderWithPlan => b.cardPlanGradient,
+      BocadooOrderCardType.preorderWithoutPlan => b.cardPreorderGradient,
+      BocadooOrderCardType.groupOrder => b.cardGroupGradient,
+      BocadooOrderCardType.soloCarta => b.cardSoloCartaGradient,
+      BocadooOrderCardType.flashOffer => b.cardFlashGradient,
+    };
     final colors = gradientColors != null && gradientColors!.length >= 2
         ? gradientColors!
-        : const [
-            Color(0xFFBFBBF5),
-            Color(0xFF7B2CBF),
-          ];
+        : defaultGradient;
 
     return Container(
       decoration: BoxDecoration(
@@ -94,7 +107,7 @@ class BocadooOrderCard extends StatelessWidget {
         boxShadow: boxShadow ??
             [
               BoxShadow(
-                color: const Color(0xFF7B2CBF).withValues(alpha: 0.24),
+                color: colors.last.withValues(alpha: 0.24),
                 blurRadius: 24,
                 offset: const Offset(0, 10),
               ),
@@ -203,13 +216,23 @@ class BocadooOrderCard extends StatelessWidget {
                                 ),
                               ),
                               if (hasTime ||
+                                  (countdownLabel != null &&
+                                      countdownLabel!.trim().isNotEmpty) ||
                                   extraCashCents > 0 ||
-                                  hasExtraPill) ...[
+                                  hasExtraPill ||
+                                  onConfirmOnTheWay != null ||
+                                  isConfirmedOnTheWay) ...[
                                 const SizedBox(height: 10),
                                 Wrap(
                                   spacing: 6,
                                   runSpacing: 6,
                                   children: [
+                                    if (countdownLabel != null &&
+                                        countdownLabel!.trim().isNotEmpty)
+                                      _TranslucentMetaPill(
+                                        icon: Icons.timer_outlined,
+                                        label: countdownLabel!.trim(),
+                                      ),
                                     if (hasTime)
                                       _TranslucentMetaPill(
                                         icon: Icons.access_time_rounded,
@@ -225,6 +248,51 @@ class BocadooOrderCard extends StatelessWidget {
                                         icon: Icons.payments_outlined,
                                         label:
                                             '+ ${formatCents(extraCashCents)} caja',
+                                      ),
+                                    if (isConfirmedOnTheWay)
+                                      const _TranslucentMetaPill(
+                                        icon: Icons.check_circle_outline_rounded,
+                                        label: 'Voy en camino',
+                                      )
+                                    else if (onConfirmOnTheWay != null)
+                                      Material(
+                                        color: Colors.white.withValues(alpha: 0.26),
+                                        borderRadius: BorderRadius.circular(20),
+                                        child: InkWell(
+                                          onTap: onConfirmOnTheWay,
+                                          borderRadius: BorderRadius.circular(20),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 5,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Icon(
+                                                  Icons.directions_walk_rounded,
+                                                  size: 14,
+                                                  color: Colors.white,
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Flexible(
+                                                  child: Text(
+                                                    'Confirmar que voy',
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: (textTheme.labelMedium ??
+                                                            const TextStyle())
+                                                        .copyWith(
+                                                      color: Colors.white,
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w800,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                   ],
                                 ),
@@ -317,6 +385,11 @@ class _OrderTypePill extends StatelessWidget {
           Icons.groups_rounded,
           false,
         ),
+      BocadooOrderCardType.soloCarta => (
+          'Solo Carta',
+          Icons.restaurant_menu_rounded,
+          false,
+        ),
       BocadooOrderCardType.flashOffer => (
           'Oferta Flash',
           Icons.bolt_rounded,
@@ -391,12 +464,16 @@ class _TranslucentMetaPill extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: Colors.white),
           const SizedBox(width: 5),
-          Text(
-            label,
-            style: (textTheme.labelMedium ?? const TextStyle()).copyWith(
-              color: Colors.white,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: (textTheme.labelMedium ?? const TextStyle()).copyWith(
+                color: Colors.white,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],

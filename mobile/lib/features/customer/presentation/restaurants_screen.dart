@@ -397,9 +397,44 @@ class _RestaurantCard extends StatelessWidget {
     final isMenuSoldOut = publicStatus.isSoldOutToday;
     final isClosed = publicStatus.isClosed;
     final isFull = publicStatus.isFull;
-    final canGroupOrder = !isMenuSoldOut && !isClosed && !isDailyMenuUnpublished;
+    final canGroupOrder =
+        !isMenuSoldOut && !isClosed && !isFull && !isDailyMenuUnpublished;
     final canOpenMenu = !isDailyMenuUnpublished && !isClosed;
     final bannerCover = CoverImage(url: rLogoOrImage(r), name: r.name);
+
+    final (Color availBg, Color availFg, Color availDot, String availText) =
+        switch (publicStatus.effective) {
+      RestaurantEffectiveStatus.cerrado => (
+          colors.surfaceContainerHighest,
+          colors.onSurfaceVariant,
+          b.statusCerradoDot,
+          'Cerrado por hoy',
+        ),
+      RestaurantEffectiveStatus.agotadoHoy => (
+          b.dangerContainer,
+          b.onDangerContainer,
+          b.danger,
+          'Menú agotado por hoy',
+        ),
+      RestaurantEffectiveStatus.lleno => (
+          b.dangerContainer,
+          b.onDangerContainer,
+          b.danger,
+          'Salón lleno · Solo para llevar',
+        ),
+      RestaurantEffectiveStatus.concurrido => (
+          b.walletAccent.withValues(alpha: 0.22),
+          b.onWalletAccent,
+          b.statusConcurridoDot,
+          'Concurrido · Disponible',
+        ),
+      RestaurantEffectiveStatus.libre => (
+          b.successContainer,
+          b.onSuccessContainer,
+          b.success,
+          'Libre · Disponible ahora',
+        ),
+    };
 
     return Opacity(
       opacity: isClosed ? 0.65 : 1.0,
@@ -470,6 +505,31 @@ class _RestaurantCard extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.all(12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.schedule_rounded,
+                    size: 13,
+                    color: colors.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      r.hasLocation
+                          ? '${r.formattedDistance} · ${r.schedule}'
+                          : r.schedule,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
               Text(
                 'Hoy: ${r.featuredDish}',
                 maxLines: 1,
@@ -505,11 +565,11 @@ class _RestaurantCard extends StatelessWidget {
                         text: formatMoney(r.singleLunchPrice),
                         style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: colors.primary),
                       ),
-                      TextSpan(text: '  (Desde ${formatMoney(r.planLunchPrice ?? r.singleLunchPrice)} con plan)'),
+                      TextSpan(text: '  · Con plan: ${formatMoney(r.planLunchPrice ?? r.singleLunchPrice)}'),
                     ]),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: colors.onSurfaceVariant),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: colors.onSurfaceVariant),
                   ),
                 ),
                 if (r.hasBreakfastToday) const _Tag(icon: Icons.wb_sunny_outlined, label: 'Desayunos'),
@@ -518,94 +578,73 @@ class _RestaurantCard extends StatelessWidget {
                   const _Tag(icon: Icons.confirmation_number_outlined, label: 'Plan activo'),
                 ],
               ]),
-              if (isDailyMenuUnpublished) ...[
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: b.walletAccent.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.info_outline_rounded, size: 15, color: b.onWalletAccent),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Menú del día no publicado',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: b.onWalletAccent,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: isDailyMenuUnpublished
+                      ? b.walletAccent.withValues(alpha: 0.2)
+                      : availBg,
+                  borderRadius: BorderRadius.circular(10),
                 ),
-              ],
-              if (isFull && !isDailyMenuUnpublished) ...[
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: b.dangerContainer,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(children: [
+                child: Row(
+                  children: [
                     Container(
                       width: 8,
                       height: 8,
-                      decoration: BoxDecoration(color: b.danger, shape: BoxShape.circle),
+                      decoration: BoxDecoration(
+                        color: isDailyMenuUnpublished
+                            ? b.onWalletAccent
+                            : availDot,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Salón lleno · Solo para llevar',
+                        isDailyMenuUnpublished
+                            ? 'Menú del día no publicado'
+                            : availText,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: b.onDangerContainer,
+                          color: isDailyMenuUnpublished
+                              ? b.onWalletAccent
+                              : availFg,
                         ),
                       ),
                     ),
-                  ]),
+                  ],
                 ),
-              ],
+              ),
               const SizedBox(height: 10),
               Divider(height: 1, color: colors.outlineVariant),
               const SizedBox(height: 10),
               Row(children: [
                 Expanded(
-                  child: isDailyMenuUnpublished
-                      ? GestureDetector(
+                  child: canGroupOrder
+                      ? PillAction(
+                          label: 'Pedido grupal',
+                          icon: Icons.group_add_outlined,
+                          tonal: false,
+                          onPressed: onTable,
+                        )
+                      : GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: onUnpublishedTap,
+                          onTap: isDailyMenuUnpublished ? onUnpublishedTap : null,
                           child: IgnorePointer(
                             child: Opacity(
                               opacity: 0.45,
                               child: PillAction(
-                                label: isFull
-                                    ? 'Pedido grupal (Para llevar)'
-                                    : 'Pedido grupal',
+                                label: 'Pedido grupal',
                                 icon: Icons.group_add_outlined,
                                 tonal: false,
                                 onPressed: null,
                               ),
                             ),
                           ),
-                        )
-                      : PillAction(
-                          label: isFull
-                              ? 'Pedido grupal (Para llevar)'
-                              : 'Pedido grupal',
-                          icon: Icons.group_add_outlined,
-                          tonal: false,
-                          onPressed: canGroupOrder ? onTable : null,
                         ),
                 ),
                 const SizedBox(width: 8),

@@ -676,12 +676,14 @@ class CajaLiveAlert {
 class CajaLiveSyncState {
   const CajaLiveSyncState({
     this.enCaminoOrders = const [],
+    this.expiredTodayOrders = const [],
     this.activeTables = const [],
     this.pendingPayments = const [],
     this.hasLoadedOnce = false,
   });
 
   final List<OwnerOrder> enCaminoOrders;
+  final List<OwnerOrder> expiredTodayOrders;
   final List<PendingTable> activeTables;
   final List<PendingPaymentItem> pendingPayments;
   final bool hasLoadedOnce;
@@ -698,12 +700,14 @@ class CajaLiveSyncState {
 
   CajaLiveSyncState copyWith({
     List<OwnerOrder>? enCaminoOrders,
+    List<OwnerOrder>? expiredTodayOrders,
     List<PendingTable>? activeTables,
     List<PendingPaymentItem>? pendingPayments,
     bool? hasLoadedOnce,
   }) {
     return CajaLiveSyncState(
       enCaminoOrders: enCaminoOrders ?? this.enCaminoOrders,
+      expiredTodayOrders: expiredTodayOrders ?? this.expiredTodayOrders,
       activeTables: activeTables ?? this.activeTables,
       pendingPayments: pendingPayments ?? this.pendingPayments,
       hasLoadedOnce: hasLoadedOnce ?? this.hasLoadedOnce,
@@ -751,19 +755,30 @@ class CajaLiveSyncNotifier extends Notifier<CajaLiveSyncState> {
     return const CajaLiveSyncState();
   }
 
-  /// Poda inmediatamente las órdenes locales que vencieron por `venceEn` o
-  /// cambiaron fuera de `EN_CAMINO`, actualizando el contador `X en camino`.
+  /// Poda inmediatamente las órdenes locales que vencieron por `venceEn`/`horaLlegada`
+  /// o cambiaron fuera de `EN_CAMINO`, moviéndolas a `expiredTodayOrders`.
   bool pruneExpiredLocally() {
     if (_disposed) return false;
     final current = state.enCaminoOrders;
-    final active = [
-      for (final o in current)
-        if (ResolvedOrdersStore.isOpenOrderStatus(o.estado) &&
-            !o.estaExpiradoLocalmente)
-          o,
-    ];
+    final active = <OwnerOrder>[];
+    final newlyExpired = <OwnerOrder>[];
+    for (final o in current) {
+      if (ResolvedOrdersStore.isOpenOrderStatus(o.estado) &&
+          !o.estaExpiradoLocalmente) {
+        active.add(o);
+      } else if (o.estaExpiradoLocalmente) {
+        newlyExpired.add(o);
+      }
+    }
     if (active.length == current.length) return false;
-    state = state.copyWith(enCaminoOrders: active);
+    final mergedExpired = <String, OwnerOrder>{
+      for (final e in state.expiredTodayOrders) (e.id ?? e.number): e,
+      for (final e in newlyExpired) (e.id ?? e.number): e,
+    }.values.toList();
+    state = state.copyWith(
+      enCaminoOrders: active,
+      expiredTodayOrders: mergedExpired,
+    );
     ref.invalidate(activeOrdersProvider);
     ref.invalidate(ordersOnTheWayProvider);
     return true;
@@ -965,8 +980,15 @@ class CajaLiveSyncNotifier extends Notifier<CajaLiveSyncState> {
       final hadOrderChange =
           state.enCaminoOrders.length != orders.length || newAlerts.isNotEmpty;
 
+      final expiredNow = <String, OwnerOrder>{
+        for (final e in state.expiredTodayOrders) (e.id ?? e.number): e,
+        for (final o in rawOrders)
+          if (o.estaExpiradoLocalmente) (o.id ?? o.number): o,
+      }.values.toList();
+
       state = CajaLiveSyncState(
         enCaminoOrders: orders,
+        expiredTodayOrders: expiredNow,
         activeTables: tables,
         pendingPayments: payments,
         hasLoadedOnce: true,

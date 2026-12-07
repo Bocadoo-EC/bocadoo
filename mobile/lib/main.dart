@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/analytics/events_service.dart';
+import 'core/notifications/order_reminder_service.dart';
 import 'core/router/app_router.dart';
 import 'core/session/session_notifier.dart';
 import 'core/theme/app_theme.dart';
@@ -33,6 +34,7 @@ void main() {
     return false;
   };
   eventsService.startLifecycleMonitoring();
+  unawaited(OrderReminderService.instance.init());
   unawaited(sessionNotifier.loadFromStorage());
   runApp(
     const ProviderScope(

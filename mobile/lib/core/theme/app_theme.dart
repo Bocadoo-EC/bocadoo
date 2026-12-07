@@ -107,6 +107,28 @@ class AppColors {
     end: Alignment.bottomRight,
     colors: [Color(0xFF8234C6), Color(0xFF680EAC), Color(0xFF2D0050)],
   );
+
+  // Paleta cromática de 5 tipos de tarjeta en Mi Pase
+  static const List<Color> cardPlanGradient = [
+    Color(0xFF6B21A8),
+    Color(0xFF8B5CF6),
+  ];
+  static const List<Color> cardPreorderGradient = [
+    Color(0xFFC2410C),
+    Color(0xFFEA580C),
+  ];
+  static const List<Color> cardGroupGradient = [
+    Color(0xFF047857),
+    Color(0xFF10B981),
+  ];
+  static const List<Color> cardSoloCartaGradient = [
+    Color(0xFF1D4ED8),
+    Color(0xFF3B82F6),
+  ];
+  static const List<Color> cardFlashGradient = [
+    Color(0xFFB45309),
+    Color(0xFFD97706),
+  ];
 }
 
 /// Extensión de tema para colores semánticos propios de Bocadoo
@@ -133,6 +155,11 @@ class BocadooColors extends ThemeExtension<BocadooColors> {
   final Color statusLlenoDot;
   final Color statusCerradoDot;
   final LinearGradient heroGradient;
+  final List<Color> cardPlanGradient;
+  final List<Color> cardPreorderGradient;
+  final List<Color> cardGroupGradient;
+  final List<Color> cardSoloCartaGradient;
+  final List<Color> cardFlashGradient;
 
   const BocadooColors({
     required this.success,
@@ -157,6 +184,11 @@ class BocadooColors extends ThemeExtension<BocadooColors> {
     this.statusLlenoDot = AppColors.statusLlenoDot,
     this.statusCerradoDot = AppColors.statusCerradoDot,
     required this.heroGradient,
+    this.cardPlanGradient = AppColors.cardPlanGradient,
+    this.cardPreorderGradient = AppColors.cardPreorderGradient,
+    this.cardGroupGradient = AppColors.cardGroupGradient,
+    this.cardSoloCartaGradient = AppColors.cardSoloCartaGradient,
+    this.cardFlashGradient = AppColors.cardFlashGradient,
   });
 
   static const BocadooColors light = BocadooColors(

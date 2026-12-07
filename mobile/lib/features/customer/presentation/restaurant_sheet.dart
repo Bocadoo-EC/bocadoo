@@ -468,6 +468,7 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
                     hasBreakfasts: hasBreakfasts,
                     breakfastMode: breakfastMode,
                     isClosed: isClosed,
+                    hasPlanHere: hasPlanHere,
                   )
                 : _buildStepTwo(
                     colors: colors,
@@ -511,6 +512,7 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
     required bool hasBreakfasts,
     required bool breakfastMode,
     required bool isClosed,
+    required bool hasPlanHere,
   }) {
     final colors = context.colorScheme;
     final addonsCount = draft.addonsList.fold<int>(0, (sum, l) => sum + l.quantity);
@@ -585,6 +587,7 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
             cartaItems: cartaItems,
             isLoading: cartaAsync.isLoading,
             orderState: draft,
+            hasActivePlanHere: hasPlanHere,
             onAdd: notifier.incrementItem,
             onDecrement: (id) => notifier.decrementItem(id, restaurant: r),
           ),

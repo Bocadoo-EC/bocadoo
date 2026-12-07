@@ -224,7 +224,7 @@ class RestaurantPlansSheet extends ConsumerWidget {
                       return PlanCard(
                         plan: plan,
                         singleLunchPriceCents: singleCents,
-                        enabled: !hasActiveHere,
+                        enabled: true,
                         showRestaurantHeader: false,
                         onTap: () {
                           showModalBottomSheet<void>(

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/contracts/models.dart';
@@ -86,17 +89,34 @@ class CoverImage extends StatelessWidget {
         ),
       ),
     );
+    Uint8List? dataUriBytes;
+    if (url != null && url!.startsWith('data:image')) {
+      final commaIdx = url!.indexOf(',');
+      if (commaIdx >= 0 && commaIdx + 1 < url!.length) {
+        try {
+          dataUriBytes = base64Decode(url!.substring(commaIdx + 1));
+        } catch (_) {}
+      }
+    }
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
-      child: url == null || url!.isEmpty
-          ? fallback
-          : Image.network(
-              url!,
+      child: dataUriBytes != null
+          ? Image.memory(
+              dataUriBytes,
               width: width,
               height: height,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => fallback,
-            ),
+            )
+          : (url == null || url!.isEmpty
+              ? fallback
+              : Image.network(
+                  url!,
+                  width: width,
+                  height: height,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => fallback,
+                )),
     );
   }
 }

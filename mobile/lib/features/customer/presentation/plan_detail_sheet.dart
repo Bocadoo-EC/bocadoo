@@ -161,10 +161,44 @@ class _PlanDetailSheetState extends ConsumerState<PlanDetailSheet> {
                           ),
                         ],
                         FilledButton(
-                          onPressed: (_sending || hasActiveHere)
+                          onPressed: _sending
                               ? null
-                              : () =>
-                                  _confirm(controller, plan!, restaurant!),
+                              : () async {
+                                  if (hasActiveHere) {
+                                    final ok = await showDialog<bool>(
+                                      context: context,
+                                      builder: (ctx) => AlertDialog(
+                                        title: const Text(
+                                          '¿Renovar / Sumar almuerzos?',
+                                        ),
+                                        content: Text(
+                                          'Actualmente tienes ${existingPass.remainingLunches} almuerzos disponibles en ${restaurant!.name}. '
+                                          'Al confirmar, se sumarán ${plan!.lunches} almuerzos adicionales a tu saldo en este local.',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.of(ctx).pop(false),
+                                            child: const Text('Cancelar'),
+                                          ),
+                                          FilledButton(
+                                            onPressed: () =>
+                                                Navigator.of(ctx).pop(true),
+                                            child: const Text(
+                                              'Sí, sumar almuerzos',
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (ok != true || !mounted) return;
+                                  }
+                                  await _confirm(
+                                    controller,
+                                    plan!,
+                                    restaurant!,
+                                  );
+                                },
                           style: FilledButton.styleFrom(
                             backgroundColor: colors.primary,
                             foregroundColor: colors.onPrimary,
@@ -186,7 +220,9 @@ class _PlanDetailSheetState extends ConsumerState<PlanDetailSheet> {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Text(
-                                      'Confirmar y pedir plan',
+                                      hasActiveHere
+                                          ? 'Renovar / Sumar almuerzos'
+                                          : 'Confirmar y pedir plan',
                                       style: (textTheme.labelLarge ??
                                               const TextStyle())
                                           .copyWith(

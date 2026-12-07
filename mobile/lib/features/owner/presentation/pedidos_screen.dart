@@ -342,7 +342,9 @@ class _PedidosScreenState extends ConsumerState<PedidosScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
-    ref.watch(cajaLiveSyncProvider);
+    final b = context.bocadooColors;
+    final liveSync = ref.watch(cajaLiveSyncProvider);
+    final expiredToday = liveSync.expiredTodayOrders;
     final orders = ref.watch(cajaPedidosProvider);
     final movements = ref.watch(cajaMovementsProvider).items;
     final visibleOrdersAsync = orders.whenData(
@@ -394,13 +396,18 @@ class _PedidosScreenState extends ConsumerState<PedidosScreen> {
                 ),
                 data: (list) {
                   _maybeOpenFromScanner(list, clients);
-                  if (list.isEmpty && tables.isEmpty) {
+                  if (list.isEmpty && tables.isEmpty && expiredToday.isEmpty) {
                     return _Empty(
                       onBack: _back,
                       hasDispatchedToday: lunchesToday > 0,
                     );
                   }
-                  final totalItems = tables.length + list.length;
+                  final expiredHeaderCount = expiredToday.isEmpty ? 0 : 1;
+                  final totalItems =
+                      tables.length +
+                      list.length +
+                      expiredHeaderCount +
+                      expiredToday.length;
                   return RefreshIndicator(
                     onRefresh: () async => _refresh(),
                     child: ListView.separated(
@@ -418,22 +425,96 @@ class _PedidosScreenState extends ConsumerState<PedidosScreen> {
                             },
                           );
                         }
-                        final order = list[i - tables.length];
-                        final matchedClient = order.esSoloCarta
-                            ? null
-                            : _resolveActivePlanClient(clients, order);
-                        final planLunches =
-                            !order.esSoloCarta &&
-                                !order.paidByPlan &&
-                                matchedClient != null &&
-                                matchedClient.activeLunches > 0
-                            ? matchedClient.activeLunches
-                            : null;
-                        return _OrderCard(
-                          order: order,
-                          planOverrideLunches: planLunches,
-                          onAction: () =>
-                              _act(order, planOverrideClient: matchedClient),
+                        final orderIndex = i - tables.length;
+                        if (orderIndex < list.length) {
+                          final order = list[orderIndex];
+                          final matchedClient = order.esSoloCarta
+                              ? null
+                              : _resolveActivePlanClient(clients, order);
+                          final planLunches =
+                              !order.esSoloCarta &&
+                                  !order.paidByPlan &&
+                                  matchedClient != null &&
+                                  matchedClient.activeLunches > 0
+                              ? matchedClient.activeLunches
+                              : null;
+                          return _OrderCard(
+                            order: order,
+                            planOverrideLunches: planLunches,
+                            onAction: () =>
+                                _act(order, planOverrideClient: matchedClient),
+                          );
+                        }
+                        final expIndex = orderIndex - list.length;
+                        if (expIndex == 0) {
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.timer_off_rounded,
+                                  size: 16,
+                                  color: b.danger,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Expirados hoy (${expiredToday.length})',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+                        final expired = expiredToday[expIndex - 1];
+                        return Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceContainerHighest.withValues(
+                              alpha: 0.55,
+                            ),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: colors.outlineVariant),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '#${expired.number} · ${expired.dinerName}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w800,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Hora límite: ${_arrivalLabel(expired)} · Disponibilidad recuperada',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OwnerBadge(
+                                label: 'Expirado',
+                                background: b.dangerContainer,
+                                foreground: b.onDangerContainer,
+                              ),
+                            ],
+                          ),
                         );
                       },
                     ),

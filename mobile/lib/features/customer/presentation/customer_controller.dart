@@ -13,6 +13,7 @@ import '../../../core/location/location_service.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/network/polling.dart';
+import '../../../core/notifications/order_reminder_service.dart';
 import '../../../core/session/session_notifier.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/order_expiration_watcher.dart';
@@ -134,6 +135,7 @@ class CustomerUiState {
   final ActiveTable? activeTable;
   final ActiveOrder? activeOrder;
   final ActiveOrder? expiredOrder;
+  final Set<String> confirmedOrderKeys;
   final PendingFeedback? pendingFeedback;
   final List<PendingPlanRequest> pendingPlanRequests;
   final String? focusedWalletCardKey;
@@ -168,6 +170,7 @@ class CustomerUiState {
     this.activeTable,
     this.activeOrder,
     this.expiredOrder,
+    this.confirmedOrderKeys = const {},
     this.pendingFeedback,
     this.pendingPlanRequests = const [],
     this.focusedWalletCardKey,
@@ -420,6 +423,7 @@ class CustomerUiState {
     bool clearActiveOrder = false,
     ActiveOrder? expiredOrder,
     bool clearExpiredOrder = false,
+    Set<String>? confirmedOrderKeys,
     bool clearPendingFeedback = false,
     List<PendingPlanRequest>? pendingPlanRequests,
     String? focusedWalletCardKey,
@@ -458,6 +462,7 @@ class CustomerUiState {
       activeTable: clearActiveTable ? null : activeTable ?? this.activeTable,
       activeOrder: clearActiveOrder ? null : activeOrder ?? this.activeOrder,
       expiredOrder: clearExpiredOrder ? null : expiredOrder ?? this.expiredOrder,
+      confirmedOrderKeys: confirmedOrderKeys ?? this.confirmedOrderKeys,
       pendingFeedback: clearPendingFeedback ? null : pendingFeedback,
       pendingPlanRequests: pendingPlanRequests ?? this.pendingPlanRequests,
       focusedWalletCardKey: focusedWalletCardKey ?? this.focusedWalletCardKey,
@@ -688,11 +693,48 @@ class CustomerController extends ChangeNotifier {
     }
   }
 
+  /// Calcula la hora límite efectiva en UTC de una orden activa (`venceEn` o `horaLlegada`).
+  DateTime? effectiveDeadlineUtcFor(ActiveOrder order) {
+    if (order.venceEn != null) return order.venceEn!.toUtc();
+    final raw = order.estimatedArrivalLabel?.trim() ?? '';
+    if (RegExp(r'^\d{1,2}:\d{2}$').hasMatch(raw)) {
+      try {
+        return EcuadorTime.todayAtUtc(raw);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// Marca el pedido como "voy en camino" y cancela la notificación preventiva.
+  Future<void> confirmOrderOnTheWay(String orderKey) async {
+    if (_disposed || orderKey.isEmpty) return;
+    final next = {..._state.confirmedOrderKeys, orderKey};
+    _emit(_state.copyWith(confirmedOrderKeys: next));
+    await OrderReminderService.instance.cancelOrderReminder(orderKey);
+  }
+
+  /// Comprueba expiración local inmediata (llamado cada segundo desde `PaseScreen`
+  /// y al reanudar desde segundo plano).
+  void checkLocalOrderExpirationNow() {
+    final expiredNow = _handleLocalOrderExpirationTick();
+    if (expiredNow) {
+      unawaited(refreshLive());
+    }
+  }
+
   bool _handleLocalOrderExpirationTick() {
     if (_disposed) return false;
     final current = _state.activeOrder;
     if (current == null || current.isDelivered) return false;
-    if (!current.estaExpiradoLocalmente) return false;
+    final deadlineUtc = effectiveDeadlineUtcFor(current);
+    final isExpired = current.estaExpiradoLocalmente ||
+        (deadlineUtc != null && DateTime.now().toUtc().isAfter(deadlineUtc));
+    if (!isExpired) return false;
+    unawaited(
+      OrderReminderService.instance.cancelOrderReminder(
+        'order:${current.orderNumber}',
+      ),
+    );
     _emit(
       _state.copyWith(
         expiredOrder: current,
@@ -1939,12 +1981,27 @@ class CustomerController extends ChangeNotifier {
         walletFocusTick: _state.walletFocusTick + 1,
       ));
       _syncOrderPolling(order);
+      final deadlineUtc = effectiveDeadlineUtcFor(order);
+      if (deadlineUtc != null) {
+        unawaited(
+          OrderReminderService.instance.scheduleOrderReminder(
+            orderKey: 'order:${order.orderNumber}',
+            restaurantName: order.restaurantName,
+            deadlineUtc: deadlineUtc,
+          ),
+        );
+      }
       if (order.usaPlan) {
         unawaited(loadDashboard(silent: true));
       }
       _startUndo('Pedido enviado · Deshacer', () async {
         try {
           await _repository.cancelPreorder(order.orderNumber);
+          unawaited(
+            OrderReminderService.instance.cancelOrderReminder(
+              'order:${order.orderNumber}',
+            ),
+          );
           _emit(_state.copyWith(clearActiveOrder: true));
           _syncOrderPolling(null);
         } catch (_) {
@@ -2272,12 +2329,18 @@ class CustomerController extends ChangeNotifier {
       ...base.where(_state._matchesActiveZone),
       ...base.where((r) => !_state._matchesActiveZone(r)),
     ];
-    for (var i = 0; i < prioritized.length && fetched < 12; i++) {
+    for (var i = 0; i < prioritized.length && fetched < 24; i++) {
       if (_disposed) return;
-      if (!force && prioritized[i].hasMenu) continue;
+      final r = prioritized[i];
+      final currentAvail = _state.menuAvailabilityFor(r.id);
+      if (!force &&
+          r.hasMenu &&
+          currentAvail != MenuAvailabilityState.sinPublicar) {
+        continue;
+      }
       fetched++;
       try {
-        final detail = await _repository.getRestaurantById(prioritized[i].id);
+        final detail = await _repository.getRestaurantById(r.id);
         if (detail != null && !_disposed) {
           byId[detail.id] = detail;
           final avail = detail.menuAvailabilityState;

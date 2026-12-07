@@ -17,6 +17,7 @@ class HybridCartaView extends StatelessWidget {
     required this.orderState,
     required this.onAdd,
     required this.onDecrement,
+    this.hasActivePlanHere = false,
   });
 
   final Restaurant restaurant;
@@ -25,6 +26,7 @@ class HybridCartaView extends StatelessWidget {
   final HybridOrderState orderState;
   final ValueChanged<PublicCartaItem> onAdd;
   final ValueChanged<String> onDecrement;
+  final bool hasActivePlanHere;
 
   @override
   Widget build(BuildContext context) {
@@ -36,6 +38,41 @@ class HybridCartaView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (hasActivePlanHere) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            margin: const EdgeInsets.only(bottom: 12),
+            decoration: BoxDecoration(
+              color: colors.secondaryContainer,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: colors.primary.withValues(alpha: 0.25),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 18,
+                  color: colors.onSecondaryContainer,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Tu plan activo cubre únicamente almuerzos del menú diario. Los platos a la carta no están incluidos y se pagan aparte en caja.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.3,
+                      color: colors.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (isLoading && cartaItems.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 28),
