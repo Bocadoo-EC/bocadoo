@@ -4663,15 +4663,17 @@ class ApiOwnerRepository
       if (needsCanjear) {
         final intent = 'order_deliver_canjear:${entry.id}';
         final ik = _idempotency.keyFor(intent);
+        final expectedCents = Money.toCents(entry.amount).clamp(0, 100000000000);
         try {
           final canje = await guard(
             () => _api
                 .send<Map<String, dynamic>>(
                   'POST',
                   '${ApiConfig.v1}/caja/pedidos/${entry.id}/canjear',
-                  body: (!entry.paidByPlan && entry.amount > 0.005)
+                  body: (!entry.paidByPlan && expectedCents > 0)
                       ? {
                           'cobro': {
+                            'saldoEsperadoCentavos': expectedCents,
                             'metodoPago': _mapPayMethodApi(paymentMethod),
                             'pagoConfirmado': true,
                             if (trimmedRef != null && trimmedRef.isNotEmpty)
