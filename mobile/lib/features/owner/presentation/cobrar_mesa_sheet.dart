@@ -33,6 +33,7 @@ class _CobrarMesaSheetState extends ConsumerState<CobrarMesaSheet> {
   bool _loading = true;
   bool _busy = false;
   bool _failed = false;
+  OwnerPayMethod _paymentMethod = OwnerPayMethod.efectivo;
 
   _TablesApi get _repo => _TablesApi(ref);
 
@@ -94,7 +95,7 @@ class _CobrarMesaSheetState extends ConsumerState<CobrarMesaSheet> {
     showUndoSnackBar(
       messenger,
       label: cash > 0
-          ? 'Mesa #${p.tableId} cobrada · ${OwnerFormat.money(cash)} en caja'
+          ? 'Mesa #${p.tableId} cobrada · ${OwnerFormat.money(cash)} (${_paymentMethod.label})'
           : 'Mesa #${p.tableId} validada con planes',
       onUndo: () async {
         await container.read(ownerTablesRepositoryProvider).undoTableCharge(chargeId);
@@ -257,12 +258,27 @@ class _CobrarMesaSheetState extends ConsumerState<CobrarMesaSheet> {
               Icon(Icons.payments_outlined, size: 20, color: colors.primary),
               const SizedBox(width: 8),
               Expanded(
-                child: Text('En caja (efectivo)',
+                child: Text('Saldo por cobrar en caja',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: colors.onSurface)),
               ),
               Text(OwnerFormat.money(cash),
                   style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: colors.onSurface)),
             ]),
+            if (cash > 0) ...[
+              const SizedBox(height: 10),
+              OwnerSegmented(
+                labels: const ['Efectivo', 'Transfer.', 'Deuna!'],
+                icons: const [
+                  Icons.payments_outlined,
+                  Icons.account_balance_outlined,
+                  Icons.bolt_rounded,
+                ],
+                index: _paymentMethod.index,
+                onChanged: (i) => setState(
+                  () => _paymentMethod = OwnerPayMethod.values[i],
+                ),
+              ),
+            ],
             if (p.stamps.isNotEmpty) ...[
               const SizedBox(height: 6),
               Row(children: [

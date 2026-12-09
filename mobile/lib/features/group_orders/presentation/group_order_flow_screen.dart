@@ -822,10 +822,18 @@ class _GroupOrderFlowScreenState extends ConsumerState<GroupOrderFlowScreen>
         const Duration(minutes: 15);
   }
 
-  String _inviteLinkFor(SharedTable t) {
-    final raw = t.shareUrl.trim();
-    if (raw.startsWith('bocadoo://')) return raw;
-    return buildGroupInviteLink(t.id);
+  String _inviteLinkFor(SharedTable t) => buildGroupInviteLink(t.id);
+
+  Future<void> _copyCode(SharedTable t) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await Clipboard.setData(ClipboardData(text: t.id));
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text('Código / ID copiado: ${t.id}'),
+      ),
+    );
   }
 
   Future<void> _shareWhatsApp(SharedTable t, GroupOrderSession? session) async {
@@ -1342,6 +1350,7 @@ class _GroupOrderFlowScreenState extends ConsumerState<GroupOrderFlowScreen>
                                     onShareWhatsApp: () =>
                                         _shareWhatsApp(t, simSession),
                                     onCopyLink: () => _copyLink(t),
+                                    onCopyCode: () => _copyCode(t),
                                     onOpenGuestPreview: () =>
                                         _openGuestPreview(t),
                                     onEditTableConfig: () =>

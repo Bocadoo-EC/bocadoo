@@ -523,6 +523,7 @@ class _StepTwoLobbyView extends StatelessWidget {
     required this.busy,
     required this.onShareWhatsApp,
     required this.onCopyLink,
+    this.onCopyCode,
     required this.onOpenGuestPreview,
     required this.onEditTableConfig,
     required this.onEditParticipantDish,
@@ -536,6 +537,7 @@ class _StepTwoLobbyView extends StatelessWidget {
   final bool busy;
   final VoidCallback onShareWhatsApp;
   final VoidCallback onCopyLink;
+  final VoidCallback? onCopyCode;
   final VoidCallback onOpenGuestPreview;
   final VoidCallback onEditTableConfig;
   final ValueChanged<GroupOrderParticipant> onEditParticipantDish;
@@ -660,6 +662,19 @@ class _StepTwoLobbyView extends StatelessWidget {
             ),
           ],
         ),
+        if (onCopyCode != null) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            style: compactButtonStyle(context),
+            onPressed: onCopyCode,
+            icon: const Icon(Icons.tag_rounded, size: 18),
+            label: const Text(
+              'Copiar código / ID de mesa',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
 
         // 3. Lista en Tiempo Real (En la mesa)

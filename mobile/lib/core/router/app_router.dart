@@ -45,26 +45,40 @@ final _rootNavigatorKey = GlobalKey<NavigatorState>();
 String? _pendingInviteTableId;
 
 String? _extractInviteTableId(Uri uri) {
-  if (uri.scheme == 'bocadoo' &&
-      uri.host == 'mesa' &&
-      uri.pathSegments.isNotEmpty) {
-    final candidate = uri.pathSegments.first.trim();
-    if (candidate.isNotEmpty) return candidate;
+  final queryId =
+      (uri.queryParameters['id'] ?? uri.queryParameters['groupOrderId'] ?? '')
+          .trim();
+  if (uri.scheme == 'bocadoo' && uri.host == 'mesa') {
+    if (uri.pathSegments.isNotEmpty) {
+      final candidate = uri.pathSegments.first.trim();
+      if (candidate.isNotEmpty) return candidate;
+    }
+    if (queryId.isNotEmpty) return queryId;
   }
   final host = uri.host.toLowerCase();
+  final segs = uri.pathSegments;
   if ((uri.scheme == 'https' || uri.scheme == 'http') &&
-      (host == 'bocadoo.app' ||
+      (host == 'bocadoo-ec.github.io' ||
+          host == 'bocadoo.app' ||
           host == 'www.bocadoo.app' ||
           host == 'bocadoo.ec' ||
           host == 'www.bocadoo.ec')) {
-    final segs = uri.pathSegments;
-    final mesaIdx = segs.indexOf('mesa');
-    if (mesaIdx >= 0 && mesaIdx + 1 < segs.length) {
-      final candidate = segs[mesaIdx + 1].trim();
-      if (candidate.isNotEmpty) return candidate;
+    if (segs.contains('mesa')) {
+      if (queryId.isNotEmpty) return queryId;
+      final mesaIdx = segs.indexOf('mesa');
+      if (mesaIdx >= 0 && mesaIdx + 1 < segs.length) {
+        final candidate = segs[mesaIdx + 1].trim();
+        if (candidate.isNotEmpty) return candidate;
+      }
     }
   }
-  final segs = uri.pathSegments;
+  if (segs.length >= 2 && segs[0] == 'mesa') {
+    final candidate = segs[1].trim();
+    if (candidate.isNotEmpty) return candidate;
+  }
+  if (uri.path == '/mesa' && queryId.isNotEmpty) {
+    return queryId;
+  }
   if (segs.length >= 3 && segs[0] == 'customer' && segs[1] == 'mesa') {
     final candidate = segs[2].trim();
     if (candidate.isNotEmpty) return candidate;

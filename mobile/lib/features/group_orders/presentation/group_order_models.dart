@@ -11,12 +11,33 @@ enum GroupOrderStatus {
   cancelled,
 }
 
-/// Construye el deep link nativo de invitación para abrir directo Bocadoo
-/// (Login si falta sesión, o directo al pedido grupal si ya está logueado).
-String buildGroupInviteLink(String tableIdOrInvite) {
+const String kGroupInviteBaseUrl =
+    'https://bocadoo-ec.github.io/bocadoo-link/mesa/';
+
+/// Extrae el ID limpio de una mesa desde un ID directo, URL HTTPS o `bocadoo://`.
+String extractGroupInviteId(String tableIdOrInvite) {
   final clean = tableIdOrInvite.trim();
-  if (clean.startsWith('bocadoo://')) return clean;
-  return 'bocadoo://mesa/$clean';
+  if (clean.isEmpty) return '';
+  final parsed = Uri.tryParse(clean);
+  if (parsed != null && (parsed.hasScheme || clean.contains('/'))) {
+    final qId =
+        (parsed.queryParameters['id'] ?? parsed.queryParameters['groupOrderId'] ?? '')
+            .trim();
+    if (qId.isNotEmpty) return qId;
+    final segs = parsed.pathSegments.where((s) => s.trim().isNotEmpty).toList();
+    if (segs.isNotEmpty && segs.last.toLowerCase() != 'mesa') {
+      return segs.last.trim();
+    }
+  }
+  return clean;
+}
+
+/// Construye el enlace web de invitación para compartir por WhatsApp y abrir
+/// directo Bocadoo (`https://bocadoo-ec.github.io/bocadoo-link/mesa/?id=<id>`).
+String buildGroupInviteLink(String tableIdOrInvite) {
+  final id = extractGroupInviteId(tableIdOrInvite);
+  if (id.isEmpty) return kGroupInviteBaseUrl;
+  return '$kGroupInviteBaseUrl?id=${Uri.encodeQueryComponent(id)}';
 }
 
 /// Mensaje prearmado exacto para compartir por WhatsApp.

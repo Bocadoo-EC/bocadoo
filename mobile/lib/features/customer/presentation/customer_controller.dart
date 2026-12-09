@@ -2184,6 +2184,19 @@ class CustomerController extends ChangeNotifier {
       focusedWalletCardKey: 'table:${activeTable.id}',
       walletFocusTick: _state.walletFocusTick + 1,
     ));
+    final timeStr = table.time.trim();
+    if (RegExp(r'^\d{1,2}:\d{2}$').hasMatch(timeStr)) {
+      try {
+        final deadlineUtc = EcuadorTime.todayAtUtc(timeStr);
+        unawaited(
+          OrderReminderService.instance.scheduleOrderReminder(
+            orderKey: 'table:${activeTable.id}',
+            restaurantName: activeTable.restaurantName,
+            deadlineUtc: deadlineUtc,
+          ),
+        );
+      } catch (_) {}
+    }
     _syncOrderPolling(_state.activeOrder, table: activeTable);
   }
 

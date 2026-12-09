@@ -830,9 +830,7 @@ class _WalletDeck extends StatelessWidget {
         final qrData = isMesaConfirmed
             ? simSession.qrPayload
             : (AppMode.useMock ? shortCode : table.url);
-        final title = simSession != null
-            ? 'Mesa de ${simSession.hostName}'
-            : table.restaurantName;
+        final title = table.restaurantName;
 
         final tableTimeStr = simSession?.timeHhmm ?? table.time;
         DateTime? tableDeadlineUtc;
@@ -843,27 +841,39 @@ class _WalletDeck extends StatelessWidget {
         }
         final tableKey = 'table:${table.id}';
         final tableConfirmed = state.confirmedOrderKeys.contains(tableKey);
+        final isTableExpired = !tableConfirmed &&
+            !isMesaCollecting &&
+            tableDeadlineUtc != null &&
+            DateTime.now().toUtc().isAfter(tableDeadlineUtc);
 
         cards.add(
           _WalletCardData(
             keyId: tableKey,
-            chipLabel: 'Mesa grupal',
+            chipLabel: 'Pedido Grupal',
             chipIcon: Icons.groups_rounded,
             title: title,
             orderType: BocadooOrderCardType.groupOrder,
             totalCents: controller.tableTotalCentsFor(table, state),
             scheduledTime: tableTimeStr,
-            countdownLabel: _formatCountdown(tableDeadlineUtc),
+            countdownLabel: isTableExpired
+                ? null
+                : _formatCountdown(tableDeadlineUtc, prefix: 'Llega en'),
             isConfirmedOnTheWay: tableConfirmed,
-            onConfirmOnTheWay: tableConfirmed
+            onConfirmOnTheWay: (tableConfirmed || isTableExpired)
                 ? null
                 : () => controller.confirmOrderOnTheWay(tableKey),
             qrData: qrData,
-            hasActiveOrderQr:
-                isTableMenuPublished && !isMesaCollecting && qrData.isNotEmpty,
-            inactiveQrLabel: isMesaCollecting
-                ? 'Esperando (${simSession.confirmedCount}/${simSession.totalParticipants})'
-                : 'QR pendiente',
+            hasActiveOrderQr: isTableMenuPublished &&
+                !isMesaCollecting &&
+                !isTableExpired &&
+                qrData.isNotEmpty,
+            statusBadgeLabel: 'Pedido Grupal',
+            statusBadgeIcon: Icons.groups_rounded,
+            inactiveQrLabel: isTableExpired
+                ? 'Orden Expirada / Cancelada'
+                : (isMesaCollecting
+                      ? 'Esperando (${simSession.confirmedCount}/${simSession.totalParticipants})'
+                      : 'QR pendiente'),
             actionLabel: 'VER ESTADO',
             displayCodeOverride:
                 isMesaConfirmed ? 'Mesa #${simSession.shortCode}' : null,
