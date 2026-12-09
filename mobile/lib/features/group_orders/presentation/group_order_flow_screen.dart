@@ -788,7 +788,7 @@ class _GroupOrderFlowScreenState extends ConsumerState<GroupOrderFlowScreen>
 
   String _inviteLinkFor(SharedTable t) {
     final raw = t.shareUrl.trim();
-    if (raw.startsWith('bocadoo://')) return raw;
+    if (raw.startsWith('bocadoo://')) return buildGroupInviteLink(raw);
     return buildGroupInviteLink(t.id);
   }
 

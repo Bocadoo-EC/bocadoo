@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/config/app_mode.dart';
 import '../../../core/contracts/models.dart';
 import '../../../core/network/api_exception.dart';
-import '../../../core/session/session_notifier.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../customer/presentation/customer_controller.dart';
 import '../../customer/presentation/customer_widgets.dart'
@@ -104,10 +103,7 @@ class _GuestGroupOrderScreenState extends ConsumerState<GuestGroupOrderScreen> {
   @override
   void initState() {
     super.initState();
-    final sessionName = ref.read(sessionProvider).userName?.trim() ?? '';
-    _nameCtrl.text = sessionName.isNotEmpty
-        ? sessionName
-        : (AppMode.useMock ? 'Invitado Prueba' : '');
+    // El invitado escribe su propio nombre: el campo arranca vacío.
     _load();
   }
 

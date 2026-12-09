@@ -52,6 +52,13 @@ String? _extractInviteTableId(Uri uri) {
     if (candidate.isNotEmpty) return candidate;
   }
   final host = uri.host.toLowerCase();
+  // Página puente de GitHub Pages: https://sebasgala.github.io/bocadoo-link/mesa/?id=<id>
+  if ((uri.scheme == 'https' || uri.scheme == 'http') &&
+      host == 'sebasgala.github.io' &&
+      uri.pathSegments.contains('mesa')) {
+    final candidate = uri.queryParameters['id']?.trim() ?? '';
+    if (candidate.isNotEmpty) return candidate;
+  }
   if ((uri.scheme == 'https' || uri.scheme == 'http') &&
       (host == 'bocadoo.app' ||
           host == 'www.bocadoo.app' ||

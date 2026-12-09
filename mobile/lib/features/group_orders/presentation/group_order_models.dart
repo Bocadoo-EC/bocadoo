@@ -11,12 +11,37 @@ enum GroupOrderStatus {
   cancelled,
 }
 
-/// Construye el deep link nativo de invitación para abrir directo Bocadoo
-/// (Login si falta sesión, o directo al pedido grupal si ya está logueado).
-String buildGroupInviteLink(String tableIdOrInvite) {
+/// Página puente pública (GitHub Pages) que reenvía al esquema `bocadoo://`.
+/// WhatsApp solo vuelve clicables los enlaces https, por eso no se comparte
+/// `bocadoo://mesa/<id>` directamente. Se puede cambiar al compilar con
+/// `--dart-define=BOCADOO_INVITE_BASE=https://otro-dominio/mesa/`.
+const String kGroupInviteBaseUrl = String.fromEnvironment(
+  'BOCADOO_INVITE_BASE',
+  defaultValue: 'https://sebasgala.github.io/bocadoo-link/mesa/',
+);
+
+/// Obtiene el id de la mesa desde un id suelto, `bocadoo://mesa/<id>` o un
+/// enlace https que ya traiga `?id=<id>` o `/mesa/<id>`.
+String extractGroupInviteId(String tableIdOrInvite) {
   final clean = tableIdOrInvite.trim();
-  if (clean.startsWith('bocadoo://')) return clean;
-  return 'bocadoo://mesa/$clean';
+  final uri = Uri.tryParse(clean);
+  if (uri == null || !uri.hasScheme) return clean;
+  final q = uri.queryParameters['id']?.trim();
+  if (q != null && q.isNotEmpty) return q;
+  if (uri.scheme == 'bocadoo' && uri.pathSegments.isNotEmpty) {
+    return uri.pathSegments.first.trim();
+  }
+  final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+  final i = segs.indexOf('mesa');
+  if (i >= 0 && i + 1 < segs.length) return segs[i + 1].trim();
+  return clean;
+}
+
+/// Construye el enlace https de invitación. Al tocarlo, la página puente abre
+/// Bocadoo en la pantalla del invitado (Login si falta sesión).
+String buildGroupInviteLink(String tableIdOrInvite) {
+  final id = extractGroupInviteId(tableIdOrInvite);
+  return '$kGroupInviteBaseUrl?id=${Uri.encodeQueryComponent(id)}';
 }
 
 /// Mensaje prearmado exacto para compartir por WhatsApp.
