@@ -6,6 +6,7 @@ import '../../../core/contracts/models.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../group_orders/presentation/group_order_simulation_provider.dart';
+import '../domain/models/cash_models.dart';
 import '../domain/models/extras_models.dart';
 import 'owner_controller.dart';
 import 'owner_format.dart';
