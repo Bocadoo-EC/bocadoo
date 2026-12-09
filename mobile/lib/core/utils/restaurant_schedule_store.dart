@@ -35,20 +35,30 @@ class RestaurantScheduleHours {
   }
 
   /// Devuelve `true` si la hora de llegada (`hour:minute`) supera la hora de cierre
-  /// configurada por el restaurante.
-  bool exceedsCloseTime(int hour, int minute) {
+  /// configurada por el restaurante cuando la hora actual aún está dentro de la
+  /// jornada (evita bloquear pedidos si el local sigue abierto con menú publicado
+  /// después de la hora de cierre por defecto).
+  bool exceedsCloseTime(int hour, int minute, {DateTime? nowEcuador}) {
+    final now = nowEcuador ??
+        DateTime.now().toUtc().subtract(const Duration(hours: 5));
+    final nowMin = now.hour * 60 + now.minute;
     final targetMin = hour * 60 + minute;
     final openMin = openMinutes;
     final closeMin = closeMinutes;
     if (closeMin >= openMin) {
+      if (nowMin > closeMin) return false;
       return targetMin > closeMin;
     }
     // Horario nocturno que cruza medianoche: solo excede entre cierre y apertura.
     return targetMin > closeMin && targetMin < openMin;
   }
 
-  bool exceedsCloseAt(DateTime ecuadorTime) =>
-      exceedsCloseTime(ecuadorTime.hour, ecuadorTime.minute);
+  bool exceedsCloseAt(DateTime ecuadorTime, {DateTime? nowEcuador}) =>
+      exceedsCloseTime(
+        ecuadorTime.hour,
+        ecuadorTime.minute,
+        nowEcuador: nowEcuador,
+      );
 
   static int? _toMinutes(String hhmm) {
     final parts = hhmm.trim().split(':');

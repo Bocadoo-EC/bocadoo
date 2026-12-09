@@ -2517,10 +2517,16 @@ final restaurantPublicStatusProvider =
     restaurantId,
     fallbackSchedule: fromList?.schedule,
   );
+  final serverOpen =
+      (fromList?.isOpen ?? true) && !(fromList?.isPaused ?? false);
+  final hasPublishedMenu =
+      (fromList?.hasMenu ?? false) ||
+      menuAvail != MenuAvailabilityState.sinPublicar;
   final isWithinSchedule = hours.isOpenAt(EcuadorTime.now());
-  final isOpen = isWithinSchedule &&
-      (fromList?.isOpen ?? true) &&
-      !(fromList?.isPaused ?? false);
+  // Si el dueño publicó el menú de hoy y no cerró/pausó manualmente el local en
+  // el servidor, se mantiene abierto aunque sea fuera de la franja 12:00-15:30
+  // (el horario local del dueño no viaja entre dispositivos si el backend no lo guarda).
+  final isOpen = serverOpen && (hasPublishedMenu || isWithinSchedule);
   return resolveRestaurantPublicStatus(
     menuAvailability: menuAvail,
     manual: parseManualOccupancy(fromList?.occupancy),
