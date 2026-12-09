@@ -1525,9 +1525,11 @@ class ApiCustomerRepository implements ICustomerRepository {
 
   @override
   Future<SharedTable?> getSharedTable(String tableId) async {
+    final cleanId = tableId.trim();
+    if (cleanId.isEmpty) return null;
     try {
       final res = await guard(
-        () => _api.getMap('${ApiConfig.v1}/mis/mesas/$tableId'),
+        () => _api.getMap('${ApiConfig.v1}/mis/mesas/$cleanId'),
       );
       final estado = (res['estado'] ?? '').toString().toUpperCase();
       if (estado == 'FINALIZADA' ||
@@ -1539,23 +1541,20 @@ class ApiCustomerRepository implements ICustomerRepository {
       final creado = DateTime.tryParse((res['creadoEn'] ?? '').toString());
       if ((hora != null && !_isTodayEcuador(hora)) ||
           (creado != null && !_isTodayEcuador(creado))) {
-        unawaited(cancelSharedTable(tableId).catchError((_) {}));
+        unawaited(cancelSharedTable(cleanId).catchError((_) {}));
         return null;
       }
       return await _mapMesaResponseToSharedTable(res);
     } on ApiException catch (e) {
-      if (e.status != 404 &&
-          e.status != 403 &&
-          e.code != 'MESA_NO_ENCONTRADA') {
-        rethrow;
-      }
+      if (e.isNetwork) rethrow;
+      // Si el comensal aún no es miembro (400/403/404/409), consulta la invitación pública.
     }
 
     // Si aún no es miembro o llegó por enlace profundo, consulta la invitación pública.
     try {
       final inv = await guard(
         () => _api.getMap(
-          '${ApiConfig.v1}/mesas/invitacion/$tableId',
+          '${ApiConfig.v1}/mesas/invitacion/$cleanId',
           auth: false,
         ),
       );
@@ -1570,7 +1569,7 @@ class ApiCustomerRepository implements ICustomerRepository {
       if (motivo == 'YA_ERES_MIEMBRO') {
         try {
           final mine = await guard(
-            () => _api.getMap('${ApiConfig.v1}/mis/mesas/$tableId'),
+            () => _api.getMap('${ApiConfig.v1}/mis/mesas/$cleanId'),
           );
           return await _mapMesaResponseToSharedTable(mine);
         } on ApiException {

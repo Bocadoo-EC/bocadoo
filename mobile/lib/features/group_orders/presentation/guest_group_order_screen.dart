@@ -98,6 +98,7 @@ class _GuestGroupOrderScreenState extends ConsumerState<GuestGroupOrderScreen> {
   GroupOrderDishSelection _selection = const GroupOrderDishSelection();
   bool _loading = true;
   bool _failed = false;
+  String? _loadError;
   bool _submitting = false;
   String? _nameError;
 
@@ -121,6 +122,7 @@ class _GuestGroupOrderScreenState extends ConsumerState<GuestGroupOrderScreen> {
     setState(() {
       _loading = true;
       _failed = false;
+      _loadError = null;
     });
 
     final sim = ref.read(groupOrderSimulationProvider);
@@ -134,18 +136,24 @@ class _GuestGroupOrderScreenState extends ConsumerState<GuestGroupOrderScreen> {
     }
 
     try {
-      final table = await ref
-          .read(customerRepositoryProvider)
-          .getSharedTable(widget.tableId);
+      final repo = ref.read(customerRepositoryProvider);
+      final table = await repo.getSharedTable(widget.tableId);
       if (!mounted) return;
       if (table == null) {
         setState(() => _loading = false);
         return;
       }
-      final rest = ref
+      var rest = ref
           .read(customerControllerProvider)
           .state
           .restaurantById(table.restaurantId);
+      if ((rest == null || rest.todayMenu.isEmpty) &&
+          table.restaurantId.trim().isNotEmpty) {
+        try {
+          rest = await repo.getRestaurantById(table.restaurantId);
+        } catch (_) {}
+      }
+      if (!mounted) return;
       final menu = rest != null
           ? DailyMenu.fromRestaurant(rest)
           : DailyMenu(
@@ -163,11 +171,20 @@ class _GuestGroupOrderScreenState extends ConsumerState<GuestGroupOrderScreen> {
         _selection = const GroupOrderDishSelection();
         _loading = false;
       });
-    } catch (_) {
+    } on ApiException catch (e) {
       if (mounted) {
         setState(() {
           _loading = false;
           _failed = true;
+          _loadError = e.userMessage;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+          _loadError = 'No pudimos cargar la invitación ($e).';
         });
       }
     }
@@ -319,7 +336,7 @@ class _GuestGroupOrderScreenState extends ConsumerState<GuestGroupOrderScreen> {
             : _failed
                 ? CustomerErrorView(
                     title: 'Error al cargar mesa',
-                    message: 'No pudimos cargar la invitación.',
+                    message: _loadError ?? 'No pudimos cargar la invitación.',
                     onRetry: _load,
                   )
                 : notFound
