@@ -13,6 +13,7 @@ import '../../../core/network/polling.dart';
 import '../../../core/session/session_notifier.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/restaurant_schedule_store.dart';
 import '../../customer/presentation/customer_controller.dart';
 import '../../customer/presentation/customer_widgets.dart' show CustomerErrorView;
 import '../../customer/presentation/social_widgets.dart';
@@ -381,6 +382,24 @@ class _GroupOrderFlowScreenState extends ConsumerState<GroupOrderFlowScreen>
       });
       return;
     }
+    final r = _restaurantFor(_restaurantId);
+    final scheduleHours = r != null
+        ? RestaurantScheduleStore.instance.resolveHours(
+            r.id,
+            fallbackSchedule: r.schedule,
+          )
+        : null;
+    if (scheduleHours != null && scheduleHours.exceedsCloseAt(raw)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            'No puedes elegir una hora mayor al cierre del restaurante (${scheduleHours.closeTime}).',
+          ),
+        ),
+      );
+      return;
+    }
     setState(() {
       _selectedTimeLabel = minutes == 15 ? 'En 15 min' : 'En 30 min';
       _customTimeLabel = null;
@@ -389,14 +408,20 @@ class _GroupOrderFlowScreenState extends ConsumerState<GroupOrderFlowScreen>
   }
 
   Future<void> _pickCustomTime(Restaurant? r) async {
-    final schedule = r?.schedule ?? '12:00 - 15:30';
+    final scheduleHours = r != null
+        ? RestaurantScheduleStore.instance.resolveHours(
+            r.id,
+            fallbackSchedule: r.schedule,
+          )
+        : RestaurantScheduleHours.defaults;
+    final schedule = scheduleHours.scheduleLabel;
     final now = DateTime.now();
     final suggested = _clampToTodayMax(now.add(const Duration(minutes: 25)));
     final initial = TimeOfDay.fromDateTime(suggested);
     final picked = await showTimePicker(
       context: context,
       initialTime: initial,
-      helpText: 'Hora de hoy ($schedule · máx. 23:59)',
+      helpText: 'Hora de hoy ($schedule · cierre ${scheduleHours.closeTime})',
     );
     if (picked == null || !mounted) return;
     final current = DateTime.now();
@@ -415,6 +440,17 @@ class _GroupOrderFlowScreenState extends ConsumerState<GroupOrderFlowScreen>
           behavior: SnackBarBehavior.floating,
           content: Text(
             'Solo puedes elegir una hora del mismo día (al menos +10 min y máximo hasta las 23:59). No se permiten reservas para el día siguiente.',
+          ),
+        ),
+      );
+      return;
+    }
+    if (scheduleHours.exceedsCloseTime(picked.hour, picked.minute)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            'No puedes elegir una hora mayor al cierre del restaurante (${scheduleHours.closeTime}).',
           ),
         ),
       );
@@ -1023,10 +1059,18 @@ class _GroupOrderFlowScreenState extends ConsumerState<GroupOrderFlowScreen>
                         onSelected: (_) async {
                           final now = DateTime.now();
                           final endToday = _endOfTodayLocal(now);
+                          final rest = _restaurantFor(session.restaurantId);
+                          final scheduleHours = rest != null
+                              ? RestaurantScheduleStore.instance.resolveHours(
+                                  rest.id,
+                                  fallbackSchedule: rest.schedule,
+                                )
+                              : RestaurantScheduleHours.defaults;
                           final picked = await showTimePicker(
                             context: ctx,
                             initialTime: TimeOfDay.fromDateTime(draftTime),
-                            helpText: 'Hora de hoy (máx. 23:59)',
+                            helpText:
+                                'Hora de hoy (cierre ${scheduleHours.closeTime})',
                           );
                           if (picked == null) return;
                           final next = DateTime(
@@ -1036,6 +1080,22 @@ class _GroupOrderFlowScreenState extends ConsumerState<GroupOrderFlowScreen>
                             picked.hour,
                             picked.minute,
                           );
+                          if (scheduleHours.exceedsCloseTime(
+                            picked.hour,
+                            picked.minute,
+                          )) {
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                SnackBar(
+                                  behavior: SnackBarBehavior.floating,
+                                  content: Text(
+                                    'No puedes elegir una hora mayor al cierre del restaurante (${scheduleHours.closeTime}).',
+                                  ),
+                                ),
+                              );
+                            }
+                            return;
+                          }
                           if (next.isAfter(now.add(const Duration(minutes: 10))) &&
                               !next.isAfter(endToday)) {
                             setModalState(() => draftTime = next);

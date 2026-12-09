@@ -709,6 +709,9 @@ class _WalletDeck extends StatelessWidget {
               : (effectiveHasPlan
                   ? BocadooOrderCardType.preorderWithPlan
                   : BocadooOrderCardType.preorderWithoutPlan));
+      final arrivalUtc = controller.effectiveArrivalUtcFor(activeOrder);
+      final isBeforeArrival =
+          arrivalUtc != null && arrivalUtc.isAfter(DateTime.now().toUtc());
       final orderDeadlineUtc = controller.effectiveDeadlineUtcFor(activeOrder);
       final orderKey = 'order:${activeOrder.orderNumber}';
       final isConfirmed = state.confirmedOrderKeys.contains(orderKey);
@@ -747,7 +750,7 @@ class _WalletDeck extends StatelessWidget {
       ].join(' · ');
       final countdownText = _formatCountdown(
         orderDeadlineUtc,
-        prefix: isFlash ? 'Vence en' : 'Llega en',
+        prefix: (!isFlash && isBeforeArrival) ? 'Llega en' : 'Vence en',
       );
 
       cards.add(
@@ -917,6 +920,9 @@ class _WalletDeck extends StatelessWidget {
           ? activeOrder
           : null;
       if (integratedOrder != null) {
+        final arrivalUtc = controller.effectiveArrivalUtcFor(integratedOrder);
+        final isBeforeArrival =
+            arrivalUtc != null && arrivalUtc.isAfter(DateTime.now().toUtc());
         final orderDeadlineUtc =
             controller.effectiveDeadlineUtcFor(integratedOrder);
         final orderKey = 'order:${integratedOrder.orderNumber}';
@@ -945,7 +951,10 @@ class _WalletDeck extends StatelessWidget {
             title: matchedRest?.name ?? pass.restaurantName,
             orderType: BocadooOrderCardType.preorderWithPlan,
             availableLunches: pass.remainingLunches,
-            countdownLabel: _formatCountdown(orderDeadlineUtc),
+            countdownLabel: _formatCountdown(
+              orderDeadlineUtc,
+              prefix: isBeforeArrival ? 'Llega en' : 'Vence en',
+            ),
             isConfirmedOnTheWay: isConfirmed,
             onConfirmOnTheWay: isConfirmed
                 ? null

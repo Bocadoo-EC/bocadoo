@@ -117,14 +117,12 @@ class OrderReminderService {
   }
 
   /// Dispara una notificación local inmediata en el teléfono de Caja cuando
-  /// entra un pedido Solo a la Carta (`almuerzo == null && cartaItems.isNotEmpty`).
-  Future<void> showOwnerNewSoloCartaOrderNotification({
-    required String orderKey,
-    required String orderNumber,
-    required String dinerName,
-    required String itemsSummary,
-    required String totalFormatted,
-    required String arrivalHhmm,
+  /// entra cualquier pedido nuevo `EN_CAMINO` (Solo Carta, Preorden, Plan,
+  /// Oferta Flash o Grupal).
+  Future<void> showOwnerNewOrderNotification({
+    required String notificationKey,
+    required String title,
+    required String body,
   }) async {
     if (kIsWeb) return;
     if (!_initialized) {
@@ -132,16 +130,9 @@ class OrderReminderService {
     }
     if (!_initialized) return;
 
-    final cleanDiner = dinerName.trim().isEmpty ? 'Comensal' : dinerName.trim();
-    final cleanItems =
-        itemsSummary.trim().isEmpty ? 'Platos a la carta' : itemsSummary.trim();
-    final title = '🍽️ Nuevo pedido a la carta · #$orderNumber';
-    final body =
-        '$cleanDiner: $cleanItems · Total $totalFormatted (Llega $arrivalHhmm)';
-
     try {
       await _plugin.show(
-        _notificationIdFor('owner_solo_carta:$orderKey'),
+        _notificationIdFor('owner_order:$notificationKey'),
         title,
         body,
         const NotificationDetails(
@@ -158,5 +149,26 @@ class OrderReminderService {
     } catch (_) {
       // Silencioso si el dispositivo no permite notificaciones en primer/segundo plano.
     }
+  }
+
+  /// Dispara una notificación local inmediata en el teléfono de Caja cuando
+  /// entra un pedido Solo a la Carta (`almuerzo == null && cartaItems.isNotEmpty`).
+  Future<void> showOwnerNewSoloCartaOrderNotification({
+    required String orderKey,
+    required String orderNumber,
+    required String dinerName,
+    required String itemsSummary,
+    required String totalFormatted,
+    required String arrivalHhmm,
+  }) {
+    final cleanDiner = dinerName.trim().isEmpty ? 'Comensal' : dinerName.trim();
+    final cleanItems =
+        itemsSummary.trim().isEmpty ? 'Platos a la carta' : itemsSummary.trim();
+    return showOwnerNewOrderNotification(
+      notificationKey: orderKey,
+      title: '🍽️ Nuevo pedido a la carta · #$orderNumber',
+      body:
+          '$cleanDiner: $cleanItems · Total $totalFormatted (Llega $arrivalHhmm)',
+    );
   }
 }

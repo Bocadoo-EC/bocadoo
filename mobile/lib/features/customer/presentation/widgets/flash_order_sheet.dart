@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/contracts/models.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/formatters.dart';
+import '../../../../core/utils/restaurant_schedule_store.dart';
 import '../customer_controller.dart';
 import '../customer_widgets.dart';
 import 'flash_offer_card.dart';
@@ -77,10 +78,16 @@ class _FlashOrderSheetState extends ConsumerState<FlashOrderSheet> {
   static String _rangeText(({DateTime min, DateTime? max}) w) =>
       w.max == null ? 'desde ${_hhmm(w.min)}' : 'entre ${_hhmm(w.min)} y ${_hhmm(w.max!)}';
 
-  List<DateTime> _buildChips(RestaurantOffer offer) {
+  List<DateTime> _buildChips(RestaurantOffer offer, Restaurant? restaurant) {
     final now = DateTime.now();
     final w = _window(offer, now);
     if (w == null) return const [];
+    final scheduleHours = restaurant != null
+        ? RestaurantScheduleStore.instance.resolveHours(
+            restaurant.id,
+            fallbackSchedule: restaurant.schedule,
+          )
+        : null;
     DateTime floorMin(DateTime d) => DateTime.utc(d.year, d.month, d.day, d.hour, d.minute);
     final out = <DateTime>[];
     for (final c in [
@@ -88,7 +95,12 @@ class _FlashOrderSheetState extends ConsumerState<FlashOrderSheet> {
       floorMin(now.toUtc().add(const Duration(minutes: 30))),
       if (w.max != null) floorMin(w.max!.toUtc()),
     ]) {
-      if (_inWindow(c, w) && !out.any((o) => o.isAtSameMomentAs(c))) out.add(c);
+      final ec = EcuadorTime.toEcuador(c);
+      final withinClose =
+          scheduleHours == null || !scheduleHours.exceedsCloseAt(ec);
+      if (_inWindow(c, w) && withinClose && !out.any((o) => o.isAtSameMomentAs(c))) {
+        out.add(c);
+      }
     }
     return out;
   }
@@ -96,13 +108,30 @@ class _FlashOrderSheetState extends ConsumerState<FlashOrderSheet> {
   Future<void> _pickArrival(RestaurantOffer offer) async {
     final w = _window(offer, DateTime.now());
     if (w == null) return;
+    final restaurant = ref.read(customerControllerProvider).state.restaurantById(widget.restaurantId);
+    final scheduleHours = restaurant != null
+        ? RestaurantScheduleStore.instance.resolveHours(
+            restaurant.id,
+            fallbackSchedule: restaurant.schedule,
+          )
+        : null;
     final ec = (_arrival ?? w.min).toUtc().subtract(const Duration(hours: 5));
     final picked = await showTimePicker(
       context: context,
       initialTime: TimeOfDay(hour: ec.hour, minute: ec.minute),
-      helpText: 'Llegas ${_rangeText(w)}',
+      helpText: scheduleHours != null
+          ? 'Llegas ${_rangeText(w)} (cierre ${scheduleHours.closeTime})'
+          : 'Llegas ${_rangeText(w)}',
     );
     if (picked == null || !mounted) return;
+    if (scheduleHours != null &&
+        scheduleHours.exceedsCloseTime(picked.hour, picked.minute)) {
+      setState(
+        () => _arrivalError =
+            'No puedes elegir una hora mayor al cierre del restaurante (${scheduleHours.closeTime}).',
+      );
+      return;
+    }
     final instant = EcuadorTime.todayAtUtc(
       '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}',
     );
@@ -126,7 +155,7 @@ class _FlashOrderSheetState extends ConsumerState<FlashOrderSheet> {
     super.initState();
     final restaurant = ref.read(customerControllerProvider).state.restaurantById(widget.restaurantId);
     final offer = restaurant?.offers.where((o) => o.id == widget.offerId).firstOrNull;
-    if (offer != null) _chips = _buildChips(offer);
+    if (offer != null) _chips = _buildChips(offer, restaurant);
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
@@ -148,6 +177,20 @@ class _FlashOrderSheetState extends ConsumerState<FlashOrderSheet> {
       setState(() => _arrivalError =
           w == null ? 'La oferta ya no admite llegadas.' : 'Tu hora ya no es válida. Elige otra ${_rangeText(w)}.');
       return;
+    }
+    final restaurant = ref.read(customerControllerProvider).state.restaurantById(widget.restaurantId);
+    if (restaurant != null) {
+      final scheduleHours = RestaurantScheduleStore.instance.resolveHours(
+        restaurant.id,
+        fallbackSchedule: restaurant.schedule,
+      );
+      if (scheduleHours.exceedsCloseAt(EcuadorTime.toEcuador(arrival))) {
+        setState(
+          () => _arrivalError =
+              'No puedes elegir una hora mayor al cierre del restaurante (${scheduleHours.closeTime}).',
+        );
+        return;
+      }
     }
     setState(() => _sending = true);
     final messenger = ScaffoldMessenger.of(context);

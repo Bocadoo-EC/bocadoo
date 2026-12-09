@@ -694,11 +694,9 @@ class CustomerController extends ChangeNotifier {
     }
   }
 
-  /// Calcula la hora límite efectiva en UTC de una orden activa.
-  /// Prioriza `horaLlegada` elegida por el comensal (`estimatedArrivalLabel`)
-  /// para el temporizador, alerta preventiva y expiración; usa `venceEn` solo
-  /// si `horaLlegada` no está definida (p. ej. Oferta Flash).
-  DateTime? effectiveDeadlineUtcFor(ActiveOrder order) {
+  /// Hora de llegada elegida por el comensal en UTC (para contador de llegada
+  /// y recordatorio preventivo).
+  DateTime? effectiveArrivalUtcFor(ActiveOrder order) {
     final raw = order.estimatedArrivalLabel?.trim() ?? '';
     final hhmmMatch = RegExp(r'\b(\d{1,2}:\d{2})\b').firstMatch(raw);
     if (hhmmMatch != null) {
@@ -706,8 +704,25 @@ class CustomerController extends ChangeNotifier {
         return EcuadorTime.todayAtUtc(hhmmMatch.group(1)!);
       } catch (_) {}
     }
-    if (order.venceEn != null) return order.venceEn!.toUtc();
     return null;
+  }
+
+  /// Hora límite real de expiración en UTC (SSOT = `venceEn` del backend,
+  /// que incluye la ventana de 30 min; evita desincronización visual/fantasmas).
+  DateTime? effectiveExpirationUtcFor(ActiveOrder order) {
+    if (order.venceEn != null) return order.venceEn!.toUtc();
+    return effectiveArrivalUtcFor(order);
+  }
+
+  /// Hora objetivo para el contador regresivo y alerta preventiva:
+  /// muestra cuenta regresiva a `horaLlegada` mientras no haya pasado, y luego
+  /// cambia suavemente a `venceEn` hasta el vencimiento real en backend.
+  DateTime? effectiveDeadlineUtcFor(ActiveOrder order) {
+    final arrivalUtc = effectiveArrivalUtcFor(order);
+    if (arrivalUtc != null && arrivalUtc.isAfter(DateTime.now().toUtc())) {
+      return arrivalUtc;
+    }
+    return effectiveExpirationUtcFor(order);
   }
 
   /// Marca el pedido como "voy en camino" y cancela la notificación preventiva.
@@ -732,12 +747,13 @@ class CustomerController extends ChangeNotifier {
     final current = _state.activeOrder;
     if (current == null || current.isDelivered) return false;
     final orderKey = 'order:${current.orderNumber}';
-    final isConfirmed = _state.confirmedOrderKeys.contains(orderKey);
-    final deadlineUtc = effectiveDeadlineUtcFor(current);
-    final reachedArrivalDeadline = !isConfirmed &&
-        deadlineUtc != null &&
-        DateTime.now().toUtc().isAfter(deadlineUtc);
-    final isExpired = current.estaExpiradoLocalmente || reachedArrivalDeadline;
+    // Solo expira cuando vence el `venceEn` real del backend (SSOT), evitando
+    // que el cliente cancele antes que el servidor y reaparezca la tarjeta.
+    final expirationUtc = effectiveExpirationUtcFor(current);
+    final reachedBackendExpiration = expirationUtc != null &&
+        DateTime.now().toUtc().isAfter(expirationUtc);
+    final isExpired =
+        current.estaExpiradoLocalmente || reachedBackendExpiration;
     if (!isExpired) return false;
     unawaited(
       OrderReminderService.instance.cancelOrderReminder(orderKey),

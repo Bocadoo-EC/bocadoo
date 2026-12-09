@@ -914,6 +914,7 @@ class CajaLiveSyncNotifier extends Notifier<CajaLiveSyncState> {
                   ),
             );
           } else if (o.hasFlashOffer) {
+            final hhmm = _arrivalHHmm(o);
             newAlerts.add(
               CajaLiveAlert(
                 key: key,
@@ -922,7 +923,15 @@ class CajaLiveSyncNotifier extends Notifier<CajaLiveSyncState> {
                 orderNumber: o.number,
               ),
             );
+            unawaited(
+              OrderReminderService.instance.showOwnerNewOrderNotification(
+                notificationKey: key,
+                title: '⚡ Nueva Oferta Flash · #${o.number}',
+                body: '$nombre viene en camino (Llega $hhmm)',
+              ),
+            );
           } else if (o.isPlanFlow) {
+            final hhmm = _arrivalHHmm(o);
             newAlerts.add(
               CajaLiveAlert(
                 key: key,
@@ -931,14 +940,30 @@ class CajaLiveSyncNotifier extends Notifier<CajaLiveSyncState> {
                 orderNumber: o.number,
               ),
             );
+            unawaited(
+              OrderReminderService.instance.showOwnerNewOrderNotification(
+                notificationKey: key,
+                title: '🎟️ Nuevo pedido con Plan · #${o.number}',
+                body: '$nombre reservó su almuerzo (Llega $hhmm)',
+              ),
+            );
           } else {
             final hhmm = _arrivalHHmm(o);
+            final totalText =
+                '\$${(o.montoAPagarCentavos / 100).toStringAsFixed(2).replaceAll('.', ',')}';
             newAlerts.add(
               CajaLiveAlert(
                 key: key,
                 kind: CajaLiveAlertKind.preorden,
                 message: '🛍️ Preorden · $nombre · Llega $hhmm',
                 orderNumber: o.number,
+              ),
+            );
+            unawaited(
+              OrderReminderService.instance.showOwnerNewOrderNotification(
+                notificationKey: key,
+                title: '🛍️ Nueva preorden · #${o.number}',
+                body: '$nombre · Total $totalText (Llega $hhmm)',
               ),
             );
           }
@@ -965,14 +990,22 @@ class CajaLiveSyncNotifier extends Notifier<CajaLiveSyncState> {
               .length;
 
           if (_idsVistos.add(key)) {
+            final msg = dishesReady > 0
+                ? '👥 Pedido Grupal · $host · $dishesReady/${t.members} listos'
+                : '👥 Pedido Grupal · $host · ${t.members} personas';
             newAlerts.add(
               CajaLiveAlert(
                 key: key,
                 kind: CajaLiveAlertKind.pedidoGrupal,
-                message: dishesReady > 0
-                    ? '👥 Pedido Grupal · $host · $dishesReady/${t.members} listos'
-                    : '👥 Pedido Grupal · $host · ${t.members} personas',
+                message: msg,
                 tableId: t.id,
+              ),
+            );
+            unawaited(
+              OrderReminderService.instance.showOwnerNewOrderNotification(
+                notificationKey: key,
+                title: '👥 Nuevo pedido grupal · Mesa de $host',
+                body: '${t.members} personas · $dishesReady/${t.members} con platos',
               ),
             );
           } else if (prevSig != null && prevSig != sig) {

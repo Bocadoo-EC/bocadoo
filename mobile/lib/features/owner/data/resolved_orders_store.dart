@@ -207,7 +207,7 @@ class ResolvedOrdersStore {
       if (!candidateNames.contains(dinerNorm)) continue;
 
       final isPlanOrOrderMovement =
-          m.tipo == CajaMovementType.canjeDirecto ||
+          (m.tipo == CajaMovementType.canjeDirecto && !order.esSoloCarta) ||
           m.tipo == CajaMovementType.pedido;
       if (!isPlanOrOrderMovement) continue;
 

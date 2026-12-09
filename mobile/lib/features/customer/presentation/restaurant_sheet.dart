@@ -119,13 +119,19 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
     );
   }
 
-  List<String> _availableArrivalOptions() {
+  List<String> _availableArrivalOptions(Restaurant r) {
     final now = EcuadorTime.now();
     final nowMinutes = now.hour * 60 + now.minute;
+    final scheduleHours = RestaurantScheduleStore.instance.resolveHours(
+      r.id,
+      fallbackSchedule: r.schedule,
+    );
     return [
       'En 15 min',
-      if (nowMinutes < 12 * 60 + 30) '12:30',
-      if (nowMinutes < 13 * 60) '13:00',
+      if (nowMinutes < 12 * 60 + 30 && !scheduleHours.exceedsCloseTime(12, 30))
+        '12:30',
+      if (nowMinutes < 13 * 60 && !scheduleHours.exceedsCloseTime(13, 0))
+        '13:00',
     ];
   }
 
@@ -152,11 +158,6 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
       r.id,
       fallbackSchedule: r.schedule,
     );
-    final (start, end) = _parseLunchRange(scheduleHours.scheduleLabel);
-    final startMins = start.hour * 60 + start.minute;
-    final endMins = end.hour * 60 + end.minute;
-    final allowFlexiblePublishedHours =
-        r.hasMenu && r.isOpen && !r.isPaused;
     final messenger = ScaffoldMessenger.of(context);
 
     while (mounted) {
@@ -174,7 +175,7 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
       final picked = await showTimePicker(
         context: context,
         initialTime: initial,
-        helpText: 'Hora de consumo hoy ($nowHhmm – 23:59)',
+        helpText: 'Hora de llegada (hasta ${scheduleHours.closeTime})',
       );
       if (picked == null || !mounted) return;
 
@@ -198,15 +199,13 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
         continue;
       }
 
-      if (!allowFlexiblePublishedHours &&
-          currentMins <= endMins &&
-          (pickedMins < startMins || pickedMins > endMins)) {
+      if (scheduleHours.exceedsCloseTime(picked.hour, picked.minute)) {
         messenger.hideCurrentSnackBar();
         messenger.showSnackBar(
           SnackBar(
             behavior: SnackBarBehavior.floating,
             content: Text(
-              'Elige una hora de hoy dentro del horario de atención (${scheduleHours.scheduleLabel}).',
+              'No puedes elegir una hora mayor al cierre del restaurante (${scheduleHours.closeTime}).',
             ),
           ),
         );
@@ -268,6 +267,28 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
         ),
       );
       return;
+    }
+    final resolvedArrival = _resolveArrivalHhmm(draft);
+    final scheduleHours = RestaurantScheduleStore.instance.resolveHours(
+      r.id,
+      fallbackSchedule: r.schedule,
+    );
+    final hhmmParts = resolvedArrival.split(':');
+    if (hhmmParts.length == 2) {
+      final h = int.tryParse(hhmmParts[0]);
+      final m = int.tryParse(hhmmParts[1]);
+      if (h != null && m != null && scheduleHours.exceedsCloseTime(h, m)) {
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+              'La hora de llegada ($resolvedArrival) supera el cierre del restaurante (${scheduleHours.closeTime}). Elige otra hora.',
+            ),
+          ),
+        );
+        return;
+      }
     }
     setState(() => _sending = true);
     final lunchReady = draft.isLunchReady(r);
@@ -383,7 +404,7 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
     Restaurant r,
   ) {
     final colors = context.colorScheme;
-    final arrivalOptions = _availableArrivalOptions();
+    final arrivalOptions = _availableArrivalOptions(r);
     ref.watch(hybridOrderProvider(widget.restaurantId));
     final notifier = ref.read(hybridOrderProvider(widget.restaurantId).notifier);
     final draft = notifier.sanitizeView(r, arrivalOptions);
