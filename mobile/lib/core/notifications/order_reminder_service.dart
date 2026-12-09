@@ -18,6 +18,11 @@ class OrderReminderService {
   static const String _channelDesc =
       'Avisos preventivos antes de que venza tu orden en Bocadoo';
 
+  static const String _ownerOrdersChannelId = 'bocadoo_owner_orders';
+  static const String _ownerOrdersChannelName = 'Pedidos entrantes en caja';
+  static const String _ownerOrdersChannelDesc =
+      'Alertas inmediatas cuando llega un pedido nuevo a caja';
+
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
@@ -109,5 +114,49 @@ class OrderReminderService {
     try {
       await _plugin.cancel(_notificationIdFor(orderKey));
     } catch (_) {}
+  }
+
+  /// Dispara una notificación local inmediata en el teléfono de Caja cuando
+  /// entra un pedido Solo a la Carta (`almuerzo == null && cartaItems.isNotEmpty`).
+  Future<void> showOwnerNewSoloCartaOrderNotification({
+    required String orderKey,
+    required String orderNumber,
+    required String dinerName,
+    required String itemsSummary,
+    required String totalFormatted,
+    required String arrivalHhmm,
+  }) async {
+    if (kIsWeb) return;
+    if (!_initialized) {
+      await init();
+    }
+    if (!_initialized) return;
+
+    final cleanDiner = dinerName.trim().isEmpty ? 'Comensal' : dinerName.trim();
+    final cleanItems =
+        itemsSummary.trim().isEmpty ? 'Platos a la carta' : itemsSummary.trim();
+    final title = '🍽️ Nuevo pedido a la carta · #$orderNumber';
+    final body =
+        '$cleanDiner: $cleanItems · Total $totalFormatted (Llega $arrivalHhmm)';
+
+    try {
+      await _plugin.show(
+        _notificationIdFor('owner_solo_carta:$orderKey'),
+        title,
+        body,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _ownerOrdersChannelId,
+            _ownerOrdersChannelName,
+            channelDescription: _ownerOrdersChannelDesc,
+            importance: Importance.max,
+            priority: Priority.high,
+          ),
+          iOS: DarwinNotificationDetails(),
+        ),
+      );
+    } catch (_) {
+      // Silencioso si el dispositivo no permite notificaciones en primer/segundo plano.
+    }
   }
 }

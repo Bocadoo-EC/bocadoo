@@ -518,7 +518,9 @@ class ApiOwnerRepository
         .toList();
     final rawCartaList = json['cartaItems'] is List
         ? (json['cartaItems'] as List).whereType<Map>().toList()
-        : const <Map>[];
+        : (json['platosCarta'] is List
+              ? (json['platosCarta'] as List).whereType<Map>().toList()
+              : const <Map>[]);
     final cartaQuoteLines = cartaFromQuote.isNotEmpty
         ? cartaFromQuote
         : rawCartaList.map((c) {
@@ -555,8 +557,10 @@ class ApiOwnerRepository
         .toString();
 
     final estado = (json['estado'] ?? 'EN_CAMINO').toString().toUpperCase();
-    final cashItems = _cartaItemLabels(json['cartaItems']);
-    final hasAlmuerzo = almuerzo != null;
+    final cashItems = _cartaItemLabels(
+      json['cartaItems'] ?? json['platosCarta'],
+    );
+    final hasAlmuerzo = almuerzo != null && almuerzo.isNotEmpty;
     final esSoloCarta =
         !hasAlmuerzo && (cartaQuoteLines.isNotEmpty || cashItems.isNotEmpty);
 
@@ -4601,15 +4605,13 @@ class ApiOwnerRepository
                 .send<Map<String, dynamic>>(
                   'POST',
                   '${ApiConfig.v1}/caja/pedidos/${entry.id}/canjear',
-                  body: (!entry.paidByPlan &&
-                          entry.amount > 0.005 &&
-                          trimmedRef != null &&
-                          trimmedRef.isNotEmpty)
+                  body: (!entry.paidByPlan && entry.amount > 0.005)
                       ? {
                           'cobro': {
                             'metodoPago': _mapPayMethodApi(paymentMethod),
                             'pagoConfirmado': true,
-                            'referenciaExterna': trimmedRef,
+                            if (trimmedRef != null && trimmedRef.isNotEmpty)
+                              'referenciaExterna': trimmedRef,
                           },
                         }
                       : null,

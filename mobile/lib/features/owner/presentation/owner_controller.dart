@@ -12,6 +12,7 @@ import '../../../core/contracts/qr_parser.dart';
 import '../../../core/contracts/repositories.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_exception.dart';
+import '../../../core/notifications/order_reminder_service.dart';
 import '../../../core/session/session_notifier.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/order_expiration_watcher.dart';
@@ -883,7 +884,36 @@ class CajaLiveSyncNotifier extends Notifier<CajaLiveSyncState> {
           final nombre = o.dinerName.trim().isEmpty
               ? 'Comensal'
               : o.dinerName.trim();
-          if (o.hasFlashOffer) {
+          if (o.esSoloCarta) {
+            final hhmm = _arrivalHHmm(o);
+            final totalText =
+                '\$${(o.montoAPagarCentavos / 100).toStringAsFixed(2).replaceAll('.', ',')}';
+            final itemsSummary = o.cartaItems.isNotEmpty
+                ? o.cartaItems
+                      .map((c) => c.cantidad > 1 ? '${c.cantidad}x ${c.nombre}' : c.nombre)
+                      .join(', ')
+                : o.cashItems.join(', ');
+            newAlerts.add(
+              CajaLiveAlert(
+                key: key,
+                kind: CajaLiveAlertKind.preorden,
+                message:
+                    '🍽️ Pedido a la carta · $nombre · Total $totalText · Llega $hhmm',
+                orderNumber: o.number,
+              ),
+            );
+            unawaited(
+              OrderReminderService.instance
+                  .showOwnerNewSoloCartaOrderNotification(
+                    orderKey: key,
+                    orderNumber: o.number,
+                    dinerName: nombre,
+                    itemsSummary: itemsSummary,
+                    totalFormatted: totalText,
+                    arrivalHhmm: hhmm,
+                  ),
+            );
+          } else if (o.hasFlashOffer) {
             newAlerts.add(
               CajaLiveAlert(
                 key: key,

@@ -799,7 +799,7 @@ class _OrderCard extends StatelessWidget {
             Align(
               alignment: Alignment.centerLeft,
               child: OwnerBadge(
-                label: 'SOLO CARTA · NO DESCUENTA PLAN',
+                label: 'Solo Carta · Por cobrar en caja',
                 background: colors.secondaryContainer,
                 foreground: colors.onSecondaryContainer,
               ),
@@ -824,7 +824,17 @@ class _OrderCard extends StatelessWidget {
                       const TextSpan(text: '\n'),
                     line('Jugo', order.drink!),
                   ],
-                  if (order.cashItems.isNotEmpty) ...[
+                  if (isSoloCarta && order.cartaItems.isNotEmpty) ...[
+                    line(
+                      'Platos a la carta',
+                      order.cartaItems
+                          .map(
+                            (c) =>
+                                '${c.cantidad}x ${c.nombre} (${OwnerFormat.money(Money.fromCents(c.porCobrarCentavos > 0 ? c.porCobrarCentavos : c.subtotalCentavos))})',
+                          )
+                          .join(', '),
+                    ),
+                  ] else if (order.cashItems.isNotEmpty) ...[
                     if (order.soup != null ||
                         order.main != null ||
                         order.drink != null)
@@ -1176,7 +1186,7 @@ class _OrderConfirmChargeSheetState extends State<_OrderConfirmChargeSheet> {
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                   child: Text(
-                                    'Pedido a la Carta · Cobro en caja: $totalFormatted (No descuenta almuerzos del plan)',
+                                    'Cobro directo en caja (No afecta plan) · $totalFormatted',
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w800,
@@ -1265,7 +1275,18 @@ class _OrderConfirmChargeSheetState extends State<_OrderConfirmChargeSheet> {
                                         label: 'Jugo',
                                         value: order.drink!.trim(),
                                       ),
-                                    if (order.cashItems.isNotEmpty)
+                                    if (isSoloCarta &&
+                                        order.cartaItems.isNotEmpty)
+                                      _OrderDetailLine(
+                                        label: 'Platos a la carta',
+                                        value: order.cartaItems
+                                            .map(
+                                              (c) =>
+                                                  '${c.cantidad}x ${c.nombre} (${_fmt(c.porCobrarCentavos > 0 ? c.porCobrarCentavos : c.subtotalCentavos)})',
+                                            )
+                                            .join(', '),
+                                      )
+                                    else if (order.cashItems.isNotEmpty)
                                       _OrderDetailLine(
                                         label: 'Carta / Extras',
                                         value: order.cashItems.join(', '),
