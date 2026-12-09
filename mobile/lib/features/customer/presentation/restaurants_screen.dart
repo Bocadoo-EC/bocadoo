@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/config/app_mode.dart';
 import '../../../core/contracts/models.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/restaurant_schedule_store.dart';
 import 'customer_controller.dart';
 import 'customer_widgets.dart';
 import 'widgets/flash_offers_section.dart';
@@ -205,9 +206,10 @@ class _RestaurantsScreenState extends ConsumerState<RestaurantsScreen> {
                       pass.remainingLunches > 0;
                 }(),
                 isDailyMenuUnpublished:
-                    s.todayMenuAvailabilityByRest[r.id] ==
-                        MenuAvailabilityState.sinPublicar ||
-                    (AppMode.useMock && r.todayMenu.isEmpty),
+                    r.todayMenu.isEmpty &&
+                    (s.todayMenuAvailabilityByRest[r.id] ==
+                            MenuAvailabilityState.sinPublicar ||
+                        AppMode.useMock),
                 onUnpublishedTap: () {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
@@ -397,9 +399,19 @@ class _RestaurantCard extends StatelessWidget {
     final isMenuSoldOut = publicStatus.isSoldOutToday;
     final isClosed = publicStatus.isClosed;
     final isFull = publicStatus.isFull;
+    final scheduleHours = RestaurantScheduleStore.instance.resolveHours(
+      r.id,
+      fallbackSchedule: r.schedule,
+    );
+    final scheduleLine = isClosed
+        ? 'Abre mañana ${scheduleHours.openTime}'
+        : scheduleHours.scheduleLabel;
+    final showUnpublishedBanner =
+        !isClosed && !isMenuSoldOut && isDailyMenuUnpublished;
     final canGroupOrder =
         !isMenuSoldOut && !isClosed && !isFull && !isDailyMenuUnpublished;
-    final canOpenMenu = !isDailyMenuUnpublished && !isClosed;
+    final canOpenMenu =
+        !isDailyMenuUnpublished && !isClosed && !isMenuSoldOut;
     final bannerCover = CoverImage(url: rLogoOrImage(r), name: r.name);
 
     final (Color availBg, Color availFg, Color availDot, String availText) =
@@ -515,9 +527,7 @@ class _RestaurantCard extends StatelessWidget {
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
-                      r.hasLocation
-                          ? '${r.formattedDistance} · ${r.schedule}'
-                          : r.schedule,
+                      scheduleLine,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -582,7 +592,7 @@ class _RestaurantCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: isDailyMenuUnpublished
+                  color: showUnpublishedBanner
                       ? b.walletAccent.withValues(alpha: 0.2)
                       : availBg,
                   borderRadius: BorderRadius.circular(10),
@@ -593,7 +603,7 @@ class _RestaurantCard extends StatelessWidget {
                       width: 8,
                       height: 8,
                       decoration: BoxDecoration(
-                        color: isDailyMenuUnpublished
+                        color: showUnpublishedBanner
                             ? b.onWalletAccent
                             : availDot,
                         shape: BoxShape.circle,
@@ -602,7 +612,7 @@ class _RestaurantCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        isDailyMenuUnpublished
+                        showUnpublishedBanner
                             ? 'Menú del día no publicado'
                             : availText,
                         maxLines: 1,
@@ -610,7 +620,7 @@ class _RestaurantCard extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: isDailyMenuUnpublished
+                          color: showUnpublishedBanner
                               ? b.onWalletAccent
                               : availFg,
                         ),
@@ -633,7 +643,7 @@ class _RestaurantCard extends StatelessWidget {
                         )
                       : GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: isDailyMenuUnpublished ? onUnpublishedTap : null,
+                          onTap: showUnpublishedBanner ? onUnpublishedTap : null,
                           child: IgnorePointer(
                             child: Opacity(
                               opacity: 0.45,
@@ -649,7 +659,7 @@ class _RestaurantCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: isDailyMenuUnpublished
+                  child: showUnpublishedBanner
                       ? GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: onUnpublishedTap,
@@ -667,11 +677,15 @@ class _RestaurantCard extends StatelessWidget {
                         )
                       : PillAction(
                           label: isClosed
-                              ? 'Cerrado / Pausado'
-                              : (isFull ? 'Pedir para llevar' : 'Ver menú'),
-                          icon: isClosed ? Icons.lock_clock_outlined : Icons.arrow_forward,
-                          trailingIcon: !isClosed,
-                          onPressed: isClosed ? null : onOpen,
+                              ? 'Cerrado'
+                              : (isMenuSoldOut
+                                    ? 'Agotado'
+                                    : (isFull ? 'Pedir para llevar' : 'Ver menú')),
+                          icon: (isClosed || isMenuSoldOut)
+                              ? Icons.lock_clock_outlined
+                              : Icons.arrow_forward,
+                          trailingIcon: !isClosed && !isMenuSoldOut,
+                          onPressed: canOpenMenu ? onOpen : null,
                         ),
                 ),
               ]),

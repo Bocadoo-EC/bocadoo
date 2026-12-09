@@ -17,6 +17,7 @@ import '../../../core/network/deferred_commit.dart';
 import '../../../core/network/idempotency.dart';
 import '../../../core/session/session_notifier.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/restaurant_schedule_store.dart';
 import '../domain/models/cash_models.dart';
 import '../domain/models/daily_menu.dart';
 import '../domain/models/extras_models.dart';
@@ -6968,6 +6969,36 @@ class ApiOwnerRepository
     } catch (_) {
       _lastError = 'No se pudo actualizar los datos del local.';
       return false;
+    }
+  }
+
+  /// Guarda el horario configurado por el dueño asociado a [restaurantId] para
+  /// lectura inmediata en `Dónde comer` y envía opcionalmente `horaApertura` /
+  /// `horaCierre` en `PATCH /v1/restaurante` sin bloquear si el backend aún no
+  /// persiste dichos campos en el DTO.
+  Future<void> syncRestaurantHours(
+    String restaurantId, {
+    required String openTime,
+    required String closeTime,
+  }) async {
+    await RestaurantScheduleStore.instance.save(
+      restaurantId,
+      openTime: openTime,
+      closeTime: closeTime,
+    );
+    try {
+      await _api.send<dynamic>(
+        'PATCH',
+        '${ApiConfig.v1}/restaurante',
+        restaurant: true,
+        body: <String, dynamic>{
+          'horaApertura': openTime,
+          'horaCierre': closeTime,
+        },
+      );
+    } catch (_) {
+      // El backend actual puede rechazar campos desconocidos; el horario ya
+      // quedó persistido localmente por restaurantId y sincronizado en vivo.
     }
   }
 

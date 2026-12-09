@@ -37,6 +37,7 @@ class BocadooOrderCard extends StatelessWidget {
     this.metricLabelOverride,
     this.metricValueOverride,
     this.extraPillLabelOverride,
+    this.expiryLine,
     this.dormantQrIcon,
     this.onTapQr,
     this.onTapInactiveQr,
@@ -63,6 +64,7 @@ class BocadooOrderCard extends StatelessWidget {
   final String? metricLabelOverride;
   final String? metricValueOverride;
   final String? extraPillLabelOverride;
+  final String? expiryLine;
   final IconData? dormantQrIcon;
   final VoidCallback? onTapQr;
   final VoidCallback? onTapInactiveQr;
@@ -77,8 +79,8 @@ class BocadooOrderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final cleanRestaurant = restaurantName.trim().isEmpty
-        ? 'RESTAURANTE'
-        : restaurantName.trim().toUpperCase();
+        ? 'Restaurante'
+        : restaurantName.trim();
     final metricLabel = metricLabelOverride ??
         (_isPlanType ? 'Almuerzos disponibles' : 'Total de');
     final metricValue = metricValueOverride ??
@@ -297,6 +299,22 @@ class BocadooOrderCard extends StatelessWidget {
                                   ],
                                 ),
                               ],
+                              if (expiryLine != null &&
+                                  expiryLine!.trim().isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  expiryLine!.trim(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: (textTheme.bodySmall ??
+                                          const TextStyle())
+                                      .copyWith(
+                                    color: Colors.white.withValues(alpha: 0.9),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -388,7 +406,7 @@ class _OrderTypePill extends StatelessWidget {
       BocadooOrderCardType.soloCarta => (
           'Solo Carta',
           Icons.restaurant_menu_rounded,
-          false,
+          true,
         ),
       BocadooOrderCardType.flashOffer => (
           'Oferta Flash',

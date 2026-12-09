@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/contracts/models.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/restaurant_schedule_store.dart';
 import 'customer_controller.dart';
 import 'customer_widgets.dart';
 import 'widgets/hybrid_carta_view.dart';
@@ -147,9 +148,15 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
     Restaurant r,
     HybridOrderNotifier notifier,
   ) async {
-    final (start, end) = _parseLunchRange(r.schedule);
+    final scheduleHours = RestaurantScheduleStore.instance.resolveHours(
+      r.id,
+      fallbackSchedule: r.schedule,
+    );
+    final (start, end) = _parseLunchRange(scheduleHours.scheduleLabel);
     final startMins = start.hour * 60 + start.minute;
     final endMins = end.hour * 60 + end.minute;
+    final allowFlexiblePublishedHours =
+        r.hasMenu && r.isOpen && !r.isPaused;
     final messenger = ScaffoldMessenger.of(context);
 
     while (mounted) {
@@ -191,14 +198,15 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
         continue;
       }
 
-      if (currentMins <= endMins &&
+      if (!allowFlexiblePublishedHours &&
+          currentMins <= endMins &&
           (pickedMins < startMins || pickedMins > endMins)) {
         messenger.hideCurrentSnackBar();
         messenger.showSnackBar(
           SnackBar(
             behavior: SnackBarBehavior.floating,
             content: Text(
-              'Elige una hora de hoy dentro del horario de atención (${r.schedule}).',
+              'Elige una hora de hoy dentro del horario de atención (${scheduleHours.scheduleLabel}).',
             ),
           ),
         );
@@ -233,7 +241,9 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
   ) async {
     final messenger = ScaffoldMessenger.of(context);
     final menuAvail = controller.state.menuAvailabilityFor(r.id);
-    if (!r.hasMenu || menuAvail == MenuAvailabilityState.sinPublicar) {
+    if (!r.hasMenu &&
+        !draft.hasAddons &&
+        menuAvail == MenuAvailabilityState.sinPublicar) {
       messenger.hideCurrentSnackBar();
       messenger.showSnackBar(
         const SnackBar(
@@ -384,9 +394,17 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
     final breakfastMode = hasBreakfasts && draft.breakfastMode;
     final hasActiveOrder = s.hasBlockingActiveOrder;
     final publicStatus = ref.watch(restaurantPublicStatusProvider(r.id));
+    final scheduleHours = RestaurantScheduleStore.instance.resolveHours(
+      r.id,
+      fallbackSchedule: r.schedule,
+    );
     final forceTakeaway = publicStatus.isFull;
     final takeaway = forceTakeaway || draft.takeaway;
-    final isClosed = publicStatus.isClosed;
+    // Si el dueño publicó explícitamente el menú hoy y no cerró manualmente el
+    // local, permite armar y enviar el pedido incluso fuera de la franja horaria
+    // configurada (mostrando el horario solo como referencia informativa).
+    final manuallyClosed = !r.isOpen || r.isPaused;
+    final isClosed = manuallyClosed || (publicStatus.isClosed && !r.hasMenu);
     final menuSoldOutAll = publicStatus.isSoldOutToday ||
         (breakfastMode
             ? r.breakfasts.every((b) => b.isSoldOut)
@@ -433,9 +451,9 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
           totalSteps: 2,
           subtitle: draft.step == 1
               ? (draft.activeTab == RestaurantOrderTab.menuDelDia
-                  ? 'Arma tu almuerzo'
-                  : 'Arma tu pedido a la carta')
-              : 'Confirmar orden',
+                  ? 'Arma tu almuerzo · Horario ${scheduleHours.scheduleLabel}'
+                  : 'Arma tu pedido a la carta · Horario ${scheduleHours.scheduleLabel}')
+              : 'Confirmar orden · Horario ${scheduleHours.scheduleLabel}',
           onBack: draft.step == 2 && !_sending
               ? () => notifier.setStep(1)
               : null,

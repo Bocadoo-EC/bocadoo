@@ -16,6 +16,7 @@ import '../../../core/network/deferred_commit.dart';
 import '../../../core/network/idempotency.dart';
 import '../../../core/session/session_notifier.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/restaurant_schedule_store.dart';
 import 'local_customer_cache.dart';
 import 'pase_events_stream.dart';
 
@@ -249,12 +250,96 @@ class ApiCustomerRepository implements ICustomerRepository {
       }
     }
 
-    if (passes.isNotEmpty) {
-      await saveCachedPass(passes.first);
+    final consolidated = _consolidatePasses(passes);
+    if (consolidated.isNotEmpty) {
+      await saveCachedPass(consolidated.first);
     } else {
       await _passCache.clear();
     }
-    return passes;
+    return consolidated;
+  }
+
+  /// Agrupa planes vigentes del mismo restaurante usando `restaurantId` (si no está
+  /// vacío) y como respaldo/alias `restaurantName.trim().toLowerCase()`, sumando
+  /// almuerzos restantes y conservando el vencimiento más próximo.
+  List<CustomerPass> _consolidatePasses(List<CustomerPass> raw) {
+    if (raw.length <= 1) return raw;
+    final groups = <String, List<CustomerPass>>{};
+    final idToKey = <String, String>{};
+    final nameToKey = <String, String>{};
+
+    for (final p in raw) {
+      final normId = p.restaurantId.trim().toLowerCase();
+      final normName = p.restaurantName.trim().toLowerCase();
+      final existingKey = (normId.isNotEmpty ? idToKey[normId] : null) ??
+          (normName.isNotEmpty ? nameToKey[normName] : null);
+      final key = existingKey ??
+          (normId.isNotEmpty
+              ? 'id:$normId'
+              : (normName.isNotEmpty ? 'name:$normName' : 'pass:${p.id}'));
+      if (normId.isNotEmpty) idToKey[normId] = key;
+      if (normName.isNotEmpty) nameToKey[normName] = key;
+      groups.putIfAbsent(key, () => <CustomerPass>[]).add(p);
+    }
+
+    final result = <CustomerPass>[];
+    for (final list in groups.values) {
+      if (list.length == 1) {
+        result.add(list.first);
+        continue;
+      }
+      final activeOnes = list
+          .where((p) => p.remainingLunches > 0 && !p.isExpired)
+          .toList();
+      final source = activeOnes.isNotEmpty ? activeOnes : list;
+      var sumRem = 0;
+      var sumTot = 0;
+      DateTime earliest = source.first.expiresAt;
+      String? qrToken;
+      String? avatarUrl;
+      String resolvedRestId = source.first.restaurantId;
+      for (final p in source) {
+        sumRem += p.remainingLunches;
+        sumTot += p.totalLunches;
+        if (p.expiresAt.isBefore(earliest)) earliest = p.expiresAt;
+        if ((qrToken == null || qrToken.isEmpty) &&
+            p.qrToken != null &&
+            p.qrToken!.isNotEmpty) {
+          qrToken = p.qrToken;
+        }
+        if ((avatarUrl == null || avatarUrl.isEmpty) &&
+            p.avatarUrl != null &&
+            p.avatarUrl!.isNotEmpty) {
+          avatarUrl = p.avatarUrl;
+        }
+        if (resolvedRestId.trim().isEmpty && p.restaurantId.trim().isNotEmpty) {
+          resolvedRestId = p.restaurantId;
+        }
+      }
+      final primary = source.first;
+      result.add(
+        CustomerPass(
+          id: primary.id,
+          userId: primary.userId,
+          studentName: primary.studentName,
+          studentCareer: primary.studentCareer,
+          planName: 'Plan consolidado (${source.length})',
+          totalLunches: sumTot >= sumRem ? sumTot : sumRem,
+          remainingLunches: sumRem,
+          expiresAt: earliest,
+          status: _computePassStatus(
+            remaining: sumRem,
+            daysLeft: null,
+            expiresAt: earliest,
+          ),
+          restaurantId: resolvedRestId,
+          restaurantName: primary.restaurantName,
+          avatarUrl: avatarUrl,
+          qrToken: qrToken,
+        ),
+      );
+    }
+    return result;
   }
 
   @override
@@ -2022,6 +2107,27 @@ class ApiCustomerRepository implements ICustomerRepository {
     );
     final rawRecargo = _asInt(json['recargoParaLlevarCentavos']);
     final seats = _asInt(json['puestos']) ?? prev?.seats;
+    final cardMenuHoy = json['menuHoy'] is Map
+        ? _asMap(json['menuHoy'])
+        : const <String, dynamic>{};
+    final cardMenuItems = _parseMenuItemsFromMenuHoy(cardMenuHoy, json);
+    final effectiveTodayMenu = cardMenuItems.isNotEmpty
+        ? cardMenuItems
+        : (prev?.todayMenu ?? const <MenuItem>[]);
+
+    final rawOpen = json['horaApertura']?.toString().trim();
+    final rawClose = json['horaCierre']?.toString().trim();
+    final serverSchedule = (rawOpen != null &&
+            rawOpen.isNotEmpty &&
+            rawClose != null &&
+            rawClose.isNotEmpty)
+        ? '$rawOpen - $rawClose'
+        : (json['horarios'] is List && (json['horarios'] as List).isNotEmpty
+              ? _formatTodaySchedule(_asListOfMaps(json['horarios']))
+              : (prev?.schedule ?? RestaurantScheduleHours.defaults.scheduleLabel));
+    final resolvedSchedule = RestaurantScheduleStore.instance
+        .resolveHours(id, fallbackSchedule: serverSchedule)
+        .scheduleLabel;
 
     final mapped = Restaurant(
       id: id,
@@ -2042,13 +2148,13 @@ class ApiCustomerRepository implements ICustomerRepository {
       openNow: openNow,
       menuSoldOut: menuSoldOut,
       categories: categories,
-      todayMenu: prev?.todayMenu ?? const [],
+      todayMenu: effectiveTodayMenu,
       featuredDish: (prev != null && prev.featuredDish.isNotEmpty)
           ? prev.featuredDish
           : (desc.isNotEmpty ? desc : 'Menú del día'),
       hasPlan: prev?.hasPlan ?? false,
       offers: prev?.offers ?? const [],
-      schedule: prev?.schedule ?? '11:30 - 15:30',
+      schedule: resolvedSchedule,
       tags: tags,
       juice: prev?.juice ?? '',
       dessert: prev?.dessert ?? '',
@@ -2061,20 +2167,121 @@ class ApiCustomerRepository implements ICustomerRepository {
       seats: seats,
     );
 
+    final isPublished = _isMenuPublishedJson(
+      json,
+      cardMenuHoy,
+      effectiveTodayMenu,
+    );
     if (menuSoldOut) {
       _todayMenuAvailabilityByRest[id] = MenuAvailabilityState.agotadoTotal;
       _todayMenuPublishedByRest[id] = false;
-    } else if (json['menuHoyPublicado'] == true ||
-        (json['menuHoy'] is Map &&
-            (json['menuHoy'] as Map)['publicado'] == true)) {
-      _todayMenuAvailabilityByRest[id] = MenuAvailabilityState.disponible;
-      _todayMenuPublishedByRest[id] = true;
-    } else if (json['menuHoyPublicado'] == false) {
+    } else if (isPublished) {
+      final avail = effectiveTodayMenu.isNotEmpty
+          ? mapped.menuAvailabilityState
+          : MenuAvailabilityState.disponible;
+      _todayMenuAvailabilityByRest[id] = avail;
+      _todayMenuPublishedByRest[id] = avail == MenuAvailabilityState.disponible;
+    } else if (json['menuHoyPublicado'] == false ||
+        json['menuPublicado'] == false ||
+        json['tieneMenuHoy'] == false) {
       _todayMenuAvailabilityByRest[id] = MenuAvailabilityState.sinPublicar;
       _todayMenuPublishedByRest[id] = false;
     }
     _restaurantCache[id] = mapped;
     return mapped;
+  }
+
+  /// Evalúa de forma flexible si el menú del día está publicado usando
+  /// cualquiera de los indicadores reales devueltos por el backend.
+  bool _isMenuPublishedJson(
+    Map<String, dynamic> json,
+    Map<String, dynamic> menuHoy,
+    List<MenuItem> parsedItems,
+  ) {
+    if (parsedItems.isNotEmpty) return true;
+    if (json['menuPublicado'] == true ||
+        json['menuHoyPublicado'] == true ||
+        json['tieneMenuHoy'] == true ||
+        menuHoy['publicado'] == true ||
+        menuHoy['menuPublicado'] == true ||
+        menuHoy['tieneMenuHoy'] == true) {
+      return true;
+    }
+    final estadoMenu =
+        (json['estadoMenu'] ?? menuHoy['estadoMenu'] ?? menuHoy['estado'] ?? '')
+            .toString()
+            .trim()
+            .toUpperCase();
+    if (estadoMenu == 'PUBLICADO') return true;
+    final rawPlatos = menuHoy['platos'] ?? json['platos'];
+    if (rawPlatos is List && rawPlatos.isNotEmpty) return true;
+    for (final sec in _asListOfMaps(menuHoy['secciones'])) {
+      if (_asListOfMaps(sec['platos']).isNotEmpty) return true;
+    }
+    return false;
+  }
+
+  List<MenuItem> _parseMenuItemsFromMenuHoy(
+    Map<String, dynamic> menuHoy,
+    Map<String, dynamic> rootJson,
+  ) {
+    final menuItems = <MenuItem>[];
+    for (final sec in _asListOfMaps(menuHoy['secciones'])) {
+      final section = (sec['seccion'] ?? '').toString().toUpperCase();
+      for (final plato in _asListOfMaps(sec['platos'])) {
+        final tags = _asStringList(plato['etiquetas'])
+            .map((t) => t.toLowerCase())
+            .toList();
+        final category = _mapMenuCategory(
+          section,
+          tags,
+          plato['precioCentavos'],
+        );
+        if (category == null) continue;
+        final priceCents = _asInt(plato['precioCentavos']);
+        menuItems.add(
+          MenuItem(
+            id: (plato['id'] ?? '').toString(),
+            name: (plato['nombre'] ?? '').toString(),
+            category: category,
+            price: priceCents == null ? null : Money.fromCents(priceCents),
+            isSoldOut: plato['agotado'] == true,
+            imageUrl: plato['fotoUrl']?.toString(),
+            isVeggie: tags.any((t) => t.contains('veg')),
+          ),
+        );
+      }
+    }
+    if (menuItems.isEmpty) {
+      final flatPlatos = _asListOfMaps(menuHoy['platos'] ?? rootJson['platos']);
+      for (final plato in flatPlatos) {
+        final section = (plato['seccion'] ?? plato['tipo'] ?? 'FUERTE')
+            .toString()
+            .toUpperCase();
+        final tags = _asStringList(plato['etiquetas'])
+            .map((t) => t.toLowerCase())
+            .toList();
+        final category = _mapMenuCategory(
+          section,
+          tags,
+          plato['precioCentavos'],
+        );
+        if (category == null) continue;
+        final priceCents = _asInt(plato['precioCentavos']);
+        menuItems.add(
+          MenuItem(
+            id: (plato['id'] ?? '').toString(),
+            name: (plato['nombre'] ?? '').toString(),
+            category: category,
+            price: priceCents == null ? null : Money.fromCents(priceCents),
+            isSoldOut: plato['agotado'] == true,
+            imageUrl: plato['fotoUrl']?.toString(),
+            isVeggie: tags.any((t) => t.contains('veg')),
+          ),
+        );
+      }
+    }
+    return menuItems;
   }
 
   /// Filtra registros generados por pruebas automatizadas de QA/CI.
@@ -2103,36 +2310,8 @@ class ApiCustomerRepository implements ICustomerRepository {
     final base = _mapCardToRestaurant(json, userPos);
 
     final menuHoy = _asMap(json['menuHoy']);
-    final published = menuHoy['publicado'] == true;
-    final menuItems = <MenuItem>[];
-    if (published) {
-      for (final sec in _asListOfMaps(menuHoy['secciones'])) {
-        final section = (sec['seccion'] ?? '').toString().toUpperCase();
-        for (final plato in _asListOfMaps(sec['platos'])) {
-          final tags = _asStringList(plato['etiquetas'])
-              .map((t) => t.toLowerCase())
-              .toList();
-          final category = _mapMenuCategory(
-            section,
-            tags,
-            plato['precioCentavos'],
-          );
-          if (category == null) continue;
-          final priceCents = _asInt(plato['precioCentavos']);
-          menuItems.add(
-            MenuItem(
-              id: (plato['id'] ?? '').toString(),
-              name: (plato['nombre'] ?? '').toString(),
-              category: category,
-              price: priceCents == null ? null : Money.fromCents(priceCents),
-              isSoldOut: plato['agotado'] == true,
-              imageUrl: plato['fotoUrl']?.toString(),
-              isVeggie: tags.any((t) => t.contains('veg')),
-            ),
-          );
-        }
-      }
-    }
+    final menuItems = _parseMenuItemsFromMenuHoy(menuHoy, json);
+    final published = _isMenuPublishedJson(json, menuHoy, menuItems);
 
     final planesRaw = _asListOfMaps(json['planes']);
     final plans = <PlanTemplate>[];
@@ -2188,7 +2367,10 @@ class ApiCustomerRepository implements ICustomerRepository {
     }
 
     final horarios = _asListOfMaps(json['horarios']);
-    final schedule = _formatTodaySchedule(horarios);
+    final serverSchedule = _formatTodaySchedule(horarios);
+    final schedule = RestaurantScheduleStore.instance
+        .resolveHours(base.id, fallbackSchedule: serverSchedule)
+        .scheduleLabel;
 
     final mains = menuItems.where((m) => m.category == 'Plato Fuerte').toList();
     final soups = menuItems.where((m) => m.category == 'Sopa').toList();
@@ -2244,9 +2426,11 @@ class ApiCustomerRepository implements ICustomerRepository {
 
     final availability = base.menuSoldOut
         ? MenuAvailabilityState.agotadoTotal
-        : ((!published || menuItems.isEmpty)
+        : (!published
               ? MenuAvailabilityState.sinPublicar
-              : detailed.menuAvailabilityState);
+              : (menuItems.isEmpty
+                    ? MenuAvailabilityState.disponible
+                    : detailed.menuAvailabilityState));
     _todayMenuAvailabilityByRest[base.id] = availability;
     _todayMenuPublishedByRest[base.id] =
         availability == MenuAvailabilityState.disponible;
@@ -2567,13 +2751,15 @@ class ApiCustomerRepository implements ICustomerRepository {
   }
 
   String _formatTodaySchedule(List<Map<String, dynamic>> horarios) {
-    if (horarios.isEmpty) return '11:30 - 15:30';
+    if (horarios.isEmpty) return RestaurantScheduleHours.defaults.scheduleLabel;
     final todayIso = EcuadorTime.now().weekday;
     final match =
         horarios.where((h) => _asInt(h['diaSemana']) == todayIso).firstOrNull ??
         horarios.first;
-    final open = (match['abre'] ?? '11:30').toString();
-    final close = (match['cierra'] ?? '15:30').toString();
+    final open = (match['abre'] ?? RestaurantScheduleHours.defaultOpenTime)
+        .toString();
+    final close = (match['cierra'] ?? RestaurantScheduleHours.defaultCloseTime)
+        .toString();
     return '$open - $close';
   }
 

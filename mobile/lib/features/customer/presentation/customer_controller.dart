@@ -16,6 +16,7 @@ import '../../../core/network/polling.dart';
 import '../../../core/notifications/order_reminder_service.dart';
 import '../../../core/session/session_notifier.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/restaurant_schedule_store.dart';
 import '../../../core/utils/order_expiration_watcher.dart';
 import '../data/api_customer_repo.dart';
 import '../data/local_customer_cache.dart';
@@ -693,15 +694,19 @@ class CustomerController extends ChangeNotifier {
     }
   }
 
-  /// Calcula la hora límite efectiva en UTC de una orden activa (`venceEn` o `horaLlegada`).
+  /// Calcula la hora límite efectiva en UTC de una orden activa.
+  /// Prioriza `horaLlegada` elegida por el comensal (`estimatedArrivalLabel`)
+  /// para el temporizador, alerta preventiva y expiración; usa `venceEn` solo
+  /// si `horaLlegada` no está definida (p. ej. Oferta Flash).
   DateTime? effectiveDeadlineUtcFor(ActiveOrder order) {
-    if (order.venceEn != null) return order.venceEn!.toUtc();
     final raw = order.estimatedArrivalLabel?.trim() ?? '';
-    if (RegExp(r'^\d{1,2}:\d{2}$').hasMatch(raw)) {
+    final hhmmMatch = RegExp(r'\b(\d{1,2}:\d{2})\b').firstMatch(raw);
+    if (hhmmMatch != null) {
       try {
-        return EcuadorTime.todayAtUtc(raw);
+        return EcuadorTime.todayAtUtc(hhmmMatch.group(1)!);
       } catch (_) {}
     }
+    if (order.venceEn != null) return order.venceEn!.toUtc();
     return null;
   }
 
@@ -726,14 +731,16 @@ class CustomerController extends ChangeNotifier {
     if (_disposed) return false;
     final current = _state.activeOrder;
     if (current == null || current.isDelivered) return false;
+    final orderKey = 'order:${current.orderNumber}';
+    final isConfirmed = _state.confirmedOrderKeys.contains(orderKey);
     final deadlineUtc = effectiveDeadlineUtcFor(current);
-    final isExpired = current.estaExpiradoLocalmente ||
-        (deadlineUtc != null && DateTime.now().toUtc().isAfter(deadlineUtc));
+    final reachedArrivalDeadline = !isConfirmed &&
+        deadlineUtc != null &&
+        DateTime.now().toUtc().isAfter(deadlineUtc);
+    final isExpired = current.estaExpiradoLocalmente || reachedArrivalDeadline;
     if (!isExpired) return false;
     unawaited(
-      OrderReminderService.instance.cancelOrderReminder(
-        'order:${current.orderNumber}',
-      ),
+      OrderReminderService.instance.cancelOrderReminder(orderKey),
     );
     _emit(
       _state.copyWith(
@@ -867,7 +874,7 @@ class CustomerController extends ChangeNotifier {
         } catch (_) {}
       }
       if (_state.status == CustomerStatus.success) {
-        unawaited(refreshRestaurants());
+        unawaited(refreshRestaurants(forceHydrate: true));
       }
     } else {
       _restaurantsPoller?.stop();
@@ -880,6 +887,7 @@ class CustomerController extends ChangeNotifier {
     if (_disposed || _refreshingRestaurants) return;
     _refreshingRestaurants = true;
     try {
+      await RestaurantScheduleStore.instance.preloadAll();
       final freshCards = await _repository.getRestaurants();
       if (_disposed) return;
       final prevById = {for (final r in _state.restaurants) r.id: r};
@@ -904,11 +912,20 @@ class CustomerController extends ChangeNotifier {
         _state.todayMenuAvailabilityByRest,
       );
       final nextPub = Map<String, bool>.from(_state.todayMenuPublishedByRest);
+      final apiRepo = _repository is ApiCustomerRepository
+          ? _repository
+          : null;
       for (final r in merged) {
         if (r.todayMenu.isNotEmpty) {
           final avail = r.menuAvailabilityState;
           nextAvail[r.id] = avail;
           nextPub[r.id] = avail == MenuAvailabilityState.disponible;
+        } else if (apiRepo != null) {
+          final cachedAvail = apiRepo.cachedTodayMenuAvailability(r.id);
+          if (cachedAvail != null) {
+            nextAvail[r.id] = cachedAvail;
+            nextPub[r.id] = cachedAvail == MenuAvailabilityState.disponible;
+          }
         }
       }
 
@@ -2451,9 +2468,15 @@ final restaurantCartaProvider =
 final restaurantPublicStatusProvider =
     Provider.family<RestaurantPublicStatus, String>((ref, restaurantId) {
   final controller = ref.watch(customerControllerProvider);
+  final scheduleStore = RestaurantScheduleStore.instance;
   void onChanged() => ref.invalidateSelf();
   controller.addListener(onChanged);
-  ref.onDispose(() => controller.removeListener(onChanged));
+  scheduleStore.addListener(onChanged);
+  ref.onDispose(() {
+    controller.removeListener(onChanged);
+    scheduleStore.removeListener(onChanged);
+  });
+  unawaited(scheduleStore.loadFor(restaurantId));
 
   final s = controller.state;
   final fromList = s.restaurantById(restaurantId);
@@ -2461,7 +2484,14 @@ final restaurantPublicStatusProvider =
   if (fromList != null && fromList.isMenuSoldOutToday) {
     menuAvail = MenuAvailabilityState.agotadoTotal;
   }
-  final isOpen = (fromList?.isOpen ?? true) && !(fromList?.isPaused ?? false);
+  final hours = scheduleStore.resolveHours(
+    restaurantId,
+    fallbackSchedule: fromList?.schedule,
+  );
+  final isWithinSchedule = hours.isOpenAt(EcuadorTime.now());
+  final isOpen = isWithinSchedule &&
+      (fromList?.isOpen ?? true) &&
+      !(fromList?.isPaused ?? false);
   return resolveRestaurantPublicStatus(
     menuAvailability: menuAvail,
     manual: parseManualOccupancy(fromList?.occupancy),

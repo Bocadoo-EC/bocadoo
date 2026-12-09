@@ -14,6 +14,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/ec_validators.dart';
 import '../../../core/utils/external_links.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/restaurant_schedule_store.dart';
 import '../../../core/widgets/appearance_selector.dart';
 import '../../../core/widgets/bocadoo_logo.dart';
 import '../../../core/widgets/owner_location_picker.dart';
@@ -589,7 +590,9 @@ class _LocalCard extends ConsumerWidget {
     final colors = context.colorScheme;
     final infoAsync = ref.watch(localInfoProvider);
     final info = infoAsync.value;
+    final restaurantId = ref.watch(ownerRestaurantIdProvider);
     final isOwner = ref.watch(ownerRoleProvider) == OwnerRole.owner;
+    RestaurantScheduleStore.instance.loadFor(restaurantId);
     return _Card(
       child: Row(children: [
         Container(
@@ -651,6 +654,31 @@ class _LocalCard extends ConsumerWidget {
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: colors.onSurfaceVariant),
                   ),
                 ),
+              ListenableBuilder(
+                listenable: RestaurantScheduleStore.instance,
+                builder: (_, _) {
+                  final hours = RestaurantScheduleStore.instance.resolveHours(
+                    restaurantId,
+                  );
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Row(children: [
+                      Icon(Icons.schedule_rounded, size: 14, color: colors.primary),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          'Horario: ${hours.scheduleLabel}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ]),
+                  );
+                },
+              ),
               if (info.latitude != null && info.longitude != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
@@ -945,9 +973,46 @@ class _EditLocalSheetState extends ConsumerState<_EditLocalSheet> {
 
   late LatLng _mapCenter;
   late bool _locationConfirmed;
+  late TimeOfDay _openTime;
+  late TimeOfDay _closeTime;
   bool _saving = false;
   final _touched = <String>{};
   final _errors = <String, String?>{};
+
+  static TimeOfDay _parseTimeOfDay(String hhmm, TimeOfDay fallback) {
+    final parts = hhmm.trim().split(':');
+    if (parts.length < 2) return fallback;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+      return fallback;
+    }
+    return TimeOfDay(hour: h, minute: m);
+  }
+
+  static String _formatTimeOfDay(TimeOfDay t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  Future<void> _pickScheduleTime({required bool isOpen}) async {
+    final initial = isOpen ? _openTime : _closeTime;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial,
+      helpText: isOpen ? 'Hora de apertura' : 'Hora de cierre',
+      builder: (ctx, child) => MediaQuery(
+        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+        child: child ?? const SizedBox.shrink(),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (isOpen) {
+        _openTime = picked;
+      } else {
+        _closeTime = picked;
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -988,6 +1053,26 @@ class _EditLocalSheetState extends ConsumerState<_EditLocalSheet> {
       _mapCenter = LocationService.fallbackPuce;
       _locationConfirmed = false;
     }
+
+    final restaurantId = ref.read(ownerRestaurantIdProvider);
+    final initialHours = RestaurantScheduleStore.instance.resolveHours(
+      restaurantId,
+    );
+    _openTime = _parseTimeOfDay(
+      initialHours.openTime,
+      const TimeOfDay(hour: 12, minute: 0),
+    );
+    _closeTime = _parseTimeOfDay(
+      initialHours.closeTime,
+      const TimeOfDay(hour: 15, minute: 30),
+    );
+    RestaurantScheduleStore.instance.loadFor(restaurantId).then((loaded) {
+      if (!mounted) return;
+      setState(() {
+        _openTime = _parseTimeOfDay(loaded.openTime, _openTime);
+        _closeTime = _parseTimeOfDay(loaded.closeTime, _closeTime);
+      });
+    });
 
     _attachBlurValidation(_nameFocus, 'name');
     _attachBlurValidation(_phoneFocus, 'phone');
@@ -1196,7 +1281,16 @@ class _EditLocalSheetState extends ConsumerState<_EditLocalSheet> {
           takeawaySurcharge: surcharge,
         );
 
+    final restaurantId = ref.read(ownerRestaurantIdProvider);
+    final openTimeStr = _formatTimeOfDay(_openTime);
+    final closeTimeStr = _formatTimeOfDay(_closeTime);
+
     if (AppMode.useMock) {
+      await RestaurantScheduleStore.instance.save(
+        restaurantId,
+        openTime: openTimeStr,
+        closeTime: closeTimeStr,
+      );
       if (mounted) Navigator.of(context).pop(true);
       return;
     }
@@ -1217,6 +1311,11 @@ class _EditLocalSheetState extends ConsumerState<_EditLocalSheet> {
     );
     if (!mounted) return;
     if (ok) {
+      await repo.syncRestaurantHours(
+        restaurantId,
+        openTime: openTimeStr,
+        closeTime: closeTimeStr,
+      );
       await repo.updateSingleLunchPriceAndActivate(lunch);
       if (mounted) Navigator.of(context).pop(true);
       return;
@@ -1506,6 +1605,93 @@ class _EditLocalSheetState extends ConsumerState<_EditLocalSheet> {
                           rawValue: _seatsCtrl.text,
                           prefixIcon: Icons.chair_alt_outlined,
                           hintText: 'Ej. 40',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 16),
+
+                const Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(child: _SettingFieldLabel('HORA DE APERTURA')),
+                    SizedBox(width: 12),
+                    Expanded(child: _SettingFieldLabel('HORA DE CIERRE')),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: _saving
+                            ? null
+                            : () => _pickScheduleTime(isOpen: true),
+                        child: InputDecorator(
+                          decoration: InputDecoration(
+                            prefixIcon: const Icon(Icons.wb_sunny_outlined, size: 18),
+                            filled: true,
+                            fillColor: cs.surfaceContainerLow,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 14,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide(color: cs.outlineVariant),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide(color: cs.outlineVariant),
+                            ),
+                          ),
+                          child: Text(
+                            _formatTimeOfDay(_openTime),
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: cs.onSurface,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: _saving
+                            ? null
+                            : () => _pickScheduleTime(isOpen: false),
+                        child: InputDecorator(
+                          decoration: InputDecoration(
+                            prefixIcon: const Icon(Icons.nights_stay_outlined, size: 18),
+                            filled: true,
+                            fillColor: cs.surfaceContainerLow,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 14,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide(color: cs.outlineVariant),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide(color: cs.outlineVariant),
+                            ),
+                          ),
+                          child: Text(
+                            _formatTimeOfDay(_closeTime),
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: cs.onSurface,
+                            ),
+                          ),
                         ),
                       ),
                     ),
