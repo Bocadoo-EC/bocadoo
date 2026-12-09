@@ -135,21 +135,6 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
     ];
   }
 
-  (TimeOfDay, TimeOfDay) _parseLunchRange(String schedule) {
-    final matches = RegExp(r'(\d{1,2}):(\d{2})').allMatches(schedule).toList();
-    if (matches.length >= 2) {
-      final sh = int.tryParse(matches[0].group(1)!) ?? 11;
-      final sm = int.tryParse(matches[0].group(2)!) ?? 30;
-      final eh = int.tryParse(matches[1].group(1)!) ?? 15;
-      final em = int.tryParse(matches[1].group(2)!) ?? 30;
-      return (TimeOfDay(hour: sh, minute: sm), TimeOfDay(hour: eh, minute: em));
-    }
-    return (
-      const TimeOfDay(hour: 11, minute: 30),
-      const TimeOfDay(hour: 15, minute: 30),
-    );
-  }
-
   Future<void> _pickCustomTime(
     Restaurant r,
     HybridOrderNotifier notifier,
@@ -169,8 +154,6 @@ class _RestaurantSheetState extends ConsumerState<RestaurantSheet> {
       final initial = sameDaySuggested
           ? TimeOfDay(hour: rawSuggested.hour, minute: rawSuggested.minute)
           : const TimeOfDay(hour: 23, minute: 59);
-      final nowHhmm =
-          '${nowEc.hour.toString().padLeft(2, '0')}:${nowEc.minute.toString().padLeft(2, '0')}';
 
       final picked = await showTimePicker(
         context: context,

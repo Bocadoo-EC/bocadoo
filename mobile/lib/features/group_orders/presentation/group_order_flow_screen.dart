@@ -1059,7 +1059,7 @@ class _GroupOrderFlowScreenState extends ConsumerState<GroupOrderFlowScreen>
                         onSelected: (_) async {
                           final now = DateTime.now();
                           final endToday = _endOfTodayLocal(now);
-                          final rest = _restaurantFor(session.restaurantId);
+                          final rest = _restaurantFor(session?.restaurantId);
                           final scheduleHours = rest != null
                               ? RestaurantScheduleStore.instance.resolveHours(
                                   rest.id,

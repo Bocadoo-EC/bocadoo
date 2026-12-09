@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/analytics/events_service.dart';
@@ -3425,17 +3425,49 @@ class ApiOwnerRepository
       () => _api.getList('${ApiConfig.v1}/caja/pedidos', restaurant: true),
     );
     final orders = <OwnerOrder>[];
+    if (kDebugMode) {
+      debugPrint(
+        '[CAJA] GET ${ApiConfig.v1}/caja/pedidos -> ${list.length} items',
+      );
+    }
     for (final raw in list.whereType<Map>()) {
-      final estado = (raw['estado'] ?? '').toString().toUpperCase();
-      if (!ResolvedOrdersStore.isOpenOrderStatus(estado)) continue;
-      final mapped = _mapOrder(Map<String, dynamic>.from(raw));
-      if (mapped.estaExpiradoLocalmente) continue;
-      if (!_isTodayEcuador(mapped.createdAt)) continue;
+      final rawMap = Map<String, dynamic>.from(raw);
+      final estado = (rawMap['estado'] ?? '').toString().toUpperCase();
+      if (!ResolvedOrdersStore.isOpenOrderStatus(estado)) {
+        if (kDebugMode) {
+          debugPrint(
+            '[CAJA] Omitido id=${rawMap['id']} estado=$estado (no EN_CAMINO)',
+          );
+        }
+        continue;
+      }
+      final mapped = _mapOrder(rawMap);
+      if (mapped.estaExpiradoLocalmente) {
+        if (kDebugMode) {
+          debugPrint(
+            '[CAJA] Omitido id=${mapped.id} #${mapped.number} (expirado localmente)',
+          );
+        }
+        continue;
+      }
+      if (!_isTodayEcuador(mapped.createdAt)) {
+        if (kDebugMode) {
+          debugPrint(
+            '[CAJA] Omitido id=${mapped.id} #${mapped.number} (no es de hoy Ecuador)',
+          );
+        }
+        continue;
+      }
       if (_pendingDeliverOrders.contains(mapped.number)) continue;
       if (ResolvedOrdersStore.instance.isMarkedResolved(
         id: mapped.id,
         number: mapped.number,
       )) {
+        if (kDebugMode) {
+          debugPrint(
+            '[CAJA] Omitido id=${mapped.id} #${mapped.number} (ResolvedOrdersStore)',
+          );
+        }
         continue;
       }
       orders.add(mapped);
@@ -3454,17 +3486,49 @@ class ApiOwnerRepository
       ),
     );
     final orders = <OwnerOrder>[];
+    if (kDebugMode) {
+      debugPrint(
+        '[CAJA] GET ${ApiConfig.v1}/caja/pedidos -> ${list.length} items',
+      );
+    }
     for (final raw in list.whereType<Map>()) {
-      final estado = (raw['estado'] ?? '').toString().toUpperCase();
-      if (!ResolvedOrdersStore.isOpenOrderStatus(estado)) continue;
-      final mapped = _mapOrder(Map<String, dynamic>.from(raw));
-      if (mapped.estaExpiradoLocalmente) continue;
-      if (!_isTodayEcuador(mapped.createdAt)) continue;
+      final rawMap = Map<String, dynamic>.from(raw);
+      final estado = (rawMap['estado'] ?? '').toString().toUpperCase();
+      if (!ResolvedOrdersStore.isOpenOrderStatus(estado)) {
+        if (kDebugMode) {
+          debugPrint(
+            '[CAJA] Omitido id=${rawMap['id']} estado=$estado (no EN_CAMINO)',
+          );
+        }
+        continue;
+      }
+      final mapped = _mapOrder(rawMap);
+      if (mapped.estaExpiradoLocalmente) {
+        if (kDebugMode) {
+          debugPrint(
+            '[CAJA] Omitido id=${mapped.id} #${mapped.number} (expirado localmente)',
+          );
+        }
+        continue;
+      }
+      if (!_isTodayEcuador(mapped.createdAt)) {
+        if (kDebugMode) {
+          debugPrint(
+            '[CAJA] Omitido id=${mapped.id} #${mapped.number} (no es de hoy Ecuador)',
+          );
+        }
+        continue;
+      }
       if (_pendingDeliverOrders.contains(mapped.number)) continue;
       if (ResolvedOrdersStore.instance.isMarkedResolved(
         id: mapped.id,
         number: mapped.number,
       )) {
+        if (kDebugMode) {
+          debugPrint(
+            '[CAJA] Omitido id=${mapped.id} #${mapped.number} (ResolvedOrdersStore)',
+          );
+        }
         continue;
       }
       orders.add(mapped);
