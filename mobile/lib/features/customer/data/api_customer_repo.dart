@@ -1527,6 +1527,45 @@ class ApiCustomerRepository implements ICustomerRepository {
   Future<SharedTable?> getSharedTable(String tableId) async {
     final cleanId = tableId.trim();
     if (cleanId.isEmpty) return null;
+
+    // 1. Consulta primero la invitación pública (`auth: false`) para evitar un 401
+    // innecesario si el invitado abrió el enlace con el token vencido o en frío.
+    try {
+      final inv = await guard(
+        () => _api.getMap(
+          '${ApiConfig.v1}/mesas/invitacion/$cleanId',
+          auth: false,
+        ),
+      );
+      final estado = (inv['estado'] ?? '').toString().toUpperCase();
+      final motivo = (inv['motivo'] ?? '').toString().toUpperCase();
+      if (estado == 'FINALIZADA' ||
+          estado == 'CANCELADA' ||
+          estado == 'EXPIRADA' ||
+          motivo == 'MESA_CERRADA' ||
+          motivo == 'MESA_VENCIDA') {
+        return null;
+      }
+      if (motivo == 'YA_ERES_MIEMBRO' && (_session?.isAuthenticated ?? false)) {
+        try {
+          final mine = await guard(
+            () => _api.getMap('${ApiConfig.v1}/mis/mesas/$cleanId'),
+          );
+          return await _mapMesaResponseToSharedTable(mine);
+        } on ApiException {
+          // Si falló la vista privada, continúa con el detalle de invitación.
+        }
+      }
+      return await _mapInvitacionToSharedTable(inv);
+    } on ApiException catch (e) {
+      if (e.isNetwork) rethrow;
+      if (e.status == 404 || e.code == 'MESA_NO_ENCONTRADA') {
+        // Puede ser un ID privado donde el usuario ya es miembro.
+      }
+    }
+
+    // 2. Respaldo: vista privada para miembros ya autenticados.
+    if (!(_session?.isAuthenticated ?? false)) return null;
     try {
       final res = await guard(
         () => _api.getMap('${ApiConfig.v1}/mis/mesas/$cleanId'),
@@ -1546,39 +1585,9 @@ class ApiCustomerRepository implements ICustomerRepository {
       }
       return await _mapMesaResponseToSharedTable(res);
     } on ApiException catch (e) {
-      if (e.isNetwork) rethrow;
-      // Si el comensal aún no es miembro (400/403/404/409), consulta la invitación pública.
-    }
-
-    // Si aún no es miembro o llegó por enlace profundo, consulta la invitación pública.
-    try {
-      final inv = await guard(
-        () => _api.getMap(
-          '${ApiConfig.v1}/mesas/invitacion/$cleanId',
-          auth: false,
-        ),
-      );
-      final estado = (inv['estado'] ?? '').toString();
-      final motivo = inv['motivo']?.toString();
-      if (estado == 'FINALIZADA' ||
-          estado == 'CANCELADA' ||
-          motivo == 'MESA_CERRADA' ||
-          motivo == 'MESA_VENCIDA') {
-        return null;
-      }
-      if (motivo == 'YA_ERES_MIEMBRO') {
-        try {
-          final mine = await guard(
-            () => _api.getMap('${ApiConfig.v1}/mis/mesas/$cleanId'),
-          );
-          return await _mapMesaResponseToSharedTable(mine);
-        } on ApiException {
-          // Si falló la vista privada, continúa con el detalle de invitación.
-        }
-      }
-      return await _mapInvitacionToSharedTable(inv);
-    } on ApiException catch (e) {
-      if (e.status == 404 || e.code == 'MESA_NO_ENCONTRADA') {
+      if (e.status == 404 ||
+          e.status == 403 ||
+          e.code == 'MESA_NO_ENCONTRADA') {
         return null;
       }
       rethrow;
