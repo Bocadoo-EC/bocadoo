@@ -494,6 +494,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
               ),
 
+              const SizedBox(height: 10),
+
+              Center(
+                child: Text(
+                  'Proyecto académico de Emprendimiento Tecnológico (NRC 2667), PUCE, 2026. No es un producto oficial de la PUCE.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                ),
+              ),
+
               const SizedBox(height: 16),
             ],
           ),
